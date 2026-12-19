@@ -1,14 +1,18 @@
 {
-  "name": "dhara",
+  "name": "dhara-smart-agriculture",
   "version": "1.0.0",
-  "private": true,
-  "description": "DHARA smart agriculture platform",
+  "description": "DHARA - AI Powered Smart Agriculture Platform",
+  "main": "backend/server.js",
   "scripts": {
-    "postinstall": "npm install --prefix backend",
     "start": "node backend/server.js",
-    "dev": "node --watch backend/server.js"
+    "dev": "npm --prefix backend run dev",
+    "install:backend": "npm --prefix backend install"
   },
   "engines": {
-    "node": "22.x"
+    "node": ">=18"
+  },
+  "optionalDependencies": {
+    "@serialport/parser-readline": "^13.0.0",
+    "serialport": "^13.0.0"
   }
 }

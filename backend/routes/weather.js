@@ -1,75 +1,60 @@
 const express = require("express");
-
 const router = express.Router();
-const cache = new Map();
-const CACHE_MS = 10 * 60 * 1000;
 
-function coordinates(req, res) {
+const OPENWEATHER_KEY = process.env.OPENWEATHER_API_KEY;
+
+function parseCoords(req) {
     const lat = Number(req.query.lat);
     const lon = Number(req.query.lon);
-
     if (!Number.isFinite(lat) || !Number.isFinite(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180) {
-        res.status(400).json({ success: false, message: "A valid location is required." });
         return null;
     }
-
     return { lat, lon };
 }
 
-async function openWeather(kind, lat, lon) {
-    const apiKey = process.env.OPENWEATHER_API_KEY?.trim();
-    if (!apiKey) {
-        return {
-            status: 503,
-            body: { success: false, message: "Weather is not configured. Set OPENWEATHER_API_KEY." }
-        };
-    }
-
-    const cacheKey = `${kind}:${lat.toFixed(2)}:${lon.toFixed(2)}`;
-    const cached = cache.get(cacheKey);
-    if (cached && Date.now() - cached.savedAt < CACHE_MS) {
-        return { status: 200, body: cached.body };
-    }
-
-    const endpoint = kind === "forecast" ? "forecast" : "weather";
-    const url = `https://api.openweathermap.org/data/2.5/${endpoint}?lat=${lat}&lon=${lon}&appid=${encodeURIComponent(apiKey)}&units=metric`;
-    const response = await fetch(url);
-    const data = await response.json().catch(() => ({}));
-
-    if (!response.ok) {
-        return {
-            status: response.status === 401 ? 503 : 502,
-            body: { success: false, message: "Weather data is unavailable right now." }
-        };
-    }
-
-    cache.set(cacheKey, { savedAt: Date.now(), body: data });
-    return { status: 200, body: data };
-}
-
 router.get("/current", async (req, res) => {
-    const coords = coordinates(req, res);
-    if (!coords) return;
+    const coords = parseCoords(req);
+    if (!coords) {
+        return res.status(400).json({ success: false, message: "Valid lat and lon query parameters are required." });
+    }
+    if (!OPENWEATHER_KEY) {
+        return res.status(503).json({ success: false, message: "OPENWEATHER_API_KEY is not configured." });
+    }
 
     try {
-        const result = await openWeather("current", coords.lat, coords.lon);
-        res.status(result.status).json(result.body);
+        const url = `https://api.openweathermap.org/data/2.5/weather?lat=${coords.lat}&lon=${coords.lon}&appid=${encodeURIComponent(OPENWEATHER_KEY)}&units=metric`;
+        const response = await fetch(url);
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok || !data.main || !data.weather?.length) {
+            return res.status(502).json({ success: false, message: data.message || "Weather unavailable." });
+        }
+        res.json({ success: true, data });
     } catch (error) {
-        console.error("Weather request failed:", error.message);
-        res.status(502).json({ success: false, message: "Weather data is unavailable right now." });
+        console.error("WEATHER CURRENT ERROR:", error.message);
+        res.status(500).json({ success: false, message: "Could not fetch current weather." });
     }
 });
 
 router.get("/forecast", async (req, res) => {
-    const coords = coordinates(req, res);
-    if (!coords) return;
+    const coords = parseCoords(req);
+    if (!coords) {
+        return res.status(400).json({ success: false, message: "Valid lat and lon query parameters are required." });
+    }
+    if (!OPENWEATHER_KEY) {
+        return res.status(503).json({ success: false, message: "OPENWEATHER_API_KEY is not configured." });
+    }
 
     try {
-        const result = await openWeather("forecast", coords.lat, coords.lon);
-        res.status(result.status).json(result.body);
+        const url = `https://api.openweathermap.org/data/2.5/forecast?lat=${coords.lat}&lon=${coords.lon}&appid=${encodeURIComponent(OPENWEATHER_KEY)}&units=metric`;
+        const response = await fetch(url);
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok || !Array.isArray(data.list)) {
+            return res.status(502).json({ success: false, message: data.message || "Forecast unavailable." });
+        }
+        res.json({ success: true, data });
     } catch (error) {
-        console.error("Forecast request failed:", error.message);
-        res.status(502).json({ success: false, message: "Weather data is unavailable right now." });
+        console.error("WEATHER FORECAST ERROR:", error.message);
+        res.status(500).json({ success: false, message: "Could not fetch weather forecast." });
     }
 });
 

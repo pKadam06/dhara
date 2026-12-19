@@ -13,7 +13,7 @@
     <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800&display=swap"
         rel="stylesheet">
 
-    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.6.0/css/all.min.css" rel="stylesheet" integrity="sha512-Kc323vGBEqzTmouAECnVceyQqyqdsSiqLQISBL29aUW4U/M7pSPA/gEUZQqv1cwx4OnYxTxve5UMg5GT6L4JJg==" crossorigin="anonymous">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.6.0/css/all.min.css" integrity="sha512-Kc323vGBEqzTmouAECnVceyQqyqdsSiqLQISBL29aUW4U/M7pSPA/gEUZQqv1cwx4OnYxTxve5UMg5GT6L4JJg==" crossorigin="anonymous" referrerpolicy="no-referrer">
 
 </head>
 
@@ -34,11 +34,11 @@
 
     <div class="left-section">
 
-        <div class="logo">
+        <a href="index.html" class="logo">
 
-             DHARA
+             🌿 DHARA
 
-        </div>
+        </a>
 
         <h1>
 
@@ -175,15 +175,15 @@
 
                 <div class="login-options">
 
-                    <label>
+                    <label class="remember-label">
 
-                        <input type="checkbox">
+                        <input type="checkbox" id="rememberMe" checked>
 
                         Remember Me
 
                     </label>
 
-                    <a href="#">
+                    <a href="#" id="forgotPasswordLink">
 
                         Forgot Password?
 
@@ -237,6 +237,33 @@
 
     </div>
 
+</div>
+
+<div id="resetModal" class="modal-overlay" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="resetModalTitle">
+        <button type="button" class="modal-close" id="closeResetModal" aria-label="Close">&times;</button>
+        <h3 id="resetModalTitle">Reset Password</h3>
+        <p class="modal-subtitle">Enter your registered email to receive a reset OTP.</p>
+        <form id="resetForm">
+            <div class="input-group">
+                <label for="resetEmail">Registered Email</label>
+                <div class="email-otp-container">
+                    <input type="email" id="resetEmail" placeholder="Enter your email" required>
+                    <button type="button" id="sendResetOtpBtn">Send OTP</button>
+                </div>
+            </div>
+            <div class="input-group">
+                <label for="resetOtp">OTP Code</label>
+                <input type="text" id="resetOtp" placeholder="Enter 6-digit OTP" inputmode="numeric" maxlength="6" required>
+            </div>
+            <div class="input-group">
+                <label for="resetNewPassword">New Password</label>
+                <input type="password" id="resetNewPassword" placeholder="At least 6 characters" minlength="6" required>
+            </div>
+            <button type="submit" id="resetSubmitBtn" class="login-btn">Reset Password</button>
+            <p id="resetMessage" role="status"></p>
+        </form>
+    </div>
 </div>
 
 <script src="js/login.js"></script>

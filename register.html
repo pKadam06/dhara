@@ -16,8 +16,11 @@
     <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800&display=swap"
         rel="stylesheet">
 
-    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.6.0/css/all.min.css"
-        rel="stylesheet" integrity="sha512-Kc323vGBEqzTmouAECnVceyQqyqdsSiqLQISBL29aUW4U/M7pSPA/gEUZQqv1cwx4OnYxTxve5UMg5GT6L4JJg==" crossorigin="anonymous">
+    <link rel="stylesheet"
+        href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.6.0/css/all.min.css"
+        integrity="sha512-Kc323vGBEqzTmouAECnVceyQqyqdsSiqLQISBL29aUW4U/M7pSPA/gEUZQqv1cwx4OnYxTxve5UMg5GT6L4JJg=="
+        crossorigin="anonymous"
+        referrerpolicy="no-referrer">
 
 </head>
 
@@ -40,11 +43,11 @@
 
     <div class="left-section">
 
-        <div class="logo">
+        <a href="index.html" class="logo">
 
-             DHARA
+             🌿 DHARA
 
-        </div>
+        </a>
 
         <h1>
 
@@ -178,7 +181,7 @@
 
                     <input
 
-                        type="text"
+                        type="tel"
 
                         id="phone"
 
@@ -204,7 +207,9 @@
 
                             id="password"
 
-                            placeholder="Create password"
+                            placeholder="Create password (min 6 chars)"
+
+                            minlength="6"
 
                             required>
 

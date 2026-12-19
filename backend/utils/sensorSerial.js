@@ -1,201 +1,218 @@
-const BAUD_RATE = 9600;
-const SCAN_MS = 4000;
+let SerialPort = null;
+let ReadlineParser = null;
 
-let latestReading = { n: null, p: null, k: null, ph: null, updatedAt: null, connected: false };
-let hardware = {
-    state: "searching",
-    port: null,
-    message: "Looking for the soil sensor."
+try {
+    ({ SerialPort } = require("serialport"));
+    ({ ReadlineParser } = require("@serialport/parser-readline"));
+} catch {
+    // Optional native dependency may not be installed in cloud environments.
+}
+
+const BAUD_RATE = Number(process.env.ARDUINO_BAUD_RATE) || 9600;
+const EXPLICIT_PORT = process.env.ARDUINO_PORT?.trim() || "";
+
+let latestReading = {
+    n: null,
+    p: null,
+    k: null,
+    ph: null,
+    moisture: null,
+    source: null,
+    updatedAt: null,
+    connected: false
 };
-let activePort = null;
-let scanTimer = null;
-let demoTimer = null;
-let started = false;
+let serialReading = { n: null, p: null, k: null, ph: null, moisture: null };
+let activePortName = null;
 
 function clearReading() {
-    latestReading = { n: null, p: null, k: null, ph: null, updatedAt: null, connected: false };
-}
-
-function setHardware(state, port, message) {
-    hardware = { state, port, message };
-}
-
-function saveReading(n, p, k, ph = null, source = "arduino") {
-    if (source === "arduino") stopDemo();
     latestReading = {
-        n,
-        p,
-        k,
-        ph,
+        n: null,
+        p: null,
+        k: null,
+        ph: null,
+        moisture: null,
+        source: null,
+        updatedAt: null,
+        connected: false
+    };
+    serialReading = { n: null, p: null, k: null, ph: null, moisture: null };
+    activePortName = null;
+}
+
+function toFiniteOrNull(value) {
+    if (value === null || value === undefined || value === "") return null;
+    const num = Number(value);
+    return Number.isFinite(num) ? num : null;
+}
+
+function saveReading(n, p, k, ph = null, moisture = null, source = "serial") {
+    const numN = toFiniteOrNull(n);
+    const numP = toFiniteOrNull(p);
+    const numK = toFiniteOrNull(k);
+    if (numN === null || numP === null || numK === null) return null;
+
+    latestReading = {
+        n: numN,
+        p: numP,
+        k: numK,
+        ph: toFiniteOrNull(ph),
+        moisture: toFiniteOrNull(moisture),
         source,
         updatedAt: new Date().toISOString(),
         connected: true
     };
-    if (source === "arduino") {
-        setHardware("connected", hardware.port, `Live soil readings from ${hardware.port || "the Arduino"}.`);
-    }
-    console.log("Sensor reading:", latestReading);
+    console.log("📡 Sensor reading:", latestReading);
+    return latestReading;
 }
 
-function stopDemo() {
-    if (!demoTimer) return;
-    clearInterval(demoTimer);
-    demoTimer = null;
-}
+function parseSerialLine(rawLine) {
+    const line = String(rawLine || "").trim();
+    if (!line) return null;
 
-function startDemoReadings() {
-    if (demoTimer || latestReading.source === "arduino") return;
-    console.log("Sensor demo enabled. These are sample NPK values, not the hardware.");
-    const tick = () => {
-        if (latestReading.source === "arduino") {
-            stopDemo();
-            return;
+    // 1. JSON format: {"n":45,"p":22,"k":38,"ph":6.5,"moisture":55}
+    if (line.startsWith("{") && line.endsWith("}")) {
+        try {
+            const obj = JSON.parse(line);
+            const n = obj.n ?? obj.N ?? obj.nitrogen ?? obj.Nitrogen;
+            const p = obj.p ?? obj.P ?? obj.phosphorus ?? obj.Phosphorus;
+            const k = obj.k ?? obj.K ?? obj.potassium ?? obj.Potassium;
+            const ph = obj.ph ?? obj.pH ?? obj.PH ?? null;
+            const moisture = obj.moisture ?? obj.Moisture ?? obj.humidity ?? null;
+            return saveReading(n, p, k, ph, moisture, "serial");
+        } catch {
+            return null;
         }
-        saveReading(
-            75 + Math.floor(Math.random() * 26),
-            35 + Math.floor(Math.random() * 21),
-            120 + Math.floor(Math.random() * 31),
-            null,
-            "demo"
+    }
+
+    // 2. CSV format: DATA,n,p,k[,ph[,moisture]]
+    if (line.toUpperCase().startsWith("DATA,")) {
+        const parts = line.split(",");
+        if (parts.length >= 4 && parts.length <= 6) {
+            const values = parts.slice(1).map((item) => item.trim());
+            return saveReading(values[0], values[1], values[2], values[3] ?? null, values[4] ?? null, "serial");
+        }
+        return null;
+    }
+
+    // 3. Inline shorthand: N:45 P:22 K:38 (or N=45, P=22, K=38)
+    const inlineN = line.match(/\bN\s*[:=]\s*(\d+(?:\.\d+)?)/i);
+    const inlineP = line.match(/\bP\s*[:=]\s*(\d+(?:\.\d+)?)/i);
+    const inlineK = line.match(/\bK\s*[:=]\s*(\d+(?:\.\d+)?)/i);
+    if (inlineN && inlineP && inlineK) {
+        const inlinePh = line.match(/\bpH\s*[:=]\s*(\d+(?:\.\d+)?)/i);
+        const inlineMoist = line.match(/\b(?:moisture|moist|m)\s*[:=]\s*(\d+(?:\.\d+)?)/i);
+        return saveReading(
+            inlineN[1],
+            inlineP[1],
+            inlineK[1],
+            inlinePh ? inlinePh[1] : null,
+            inlineMoist ? inlineMoist[1] : null,
+            "serial"
         );
-    };
-    tick();
-    demoTimer = setInterval(tick, 2000);
-}
-
-function usableNutrient(value) {
-    return Number.isFinite(value) && value >= 0 && value <= 2000;
-}
-
-function usablePh(value) {
-    return Number.isFinite(value) && value >= 3.5 && value <= 10 ? value : null;
-}
-
-function parseSerialLine(line) {
-    line = String(line || "").replace(/\0/g, "").trim();
-    const dataLine = line.match(/^data\s*,\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)(?:\s*,\s*(-?\d+(?:\.\d+)?))?/i);
-    const labeledLine = line.match(/n(?:itrogen)?\s*[:=]?\s*(-?\d+(?:\.\d+)?)[\s,;]+p(?:hosphorus)?\s*[:=]?\s*(-?\d+(?:\.\d+)?)[\s,;]+k(?:potassium)?\s*[:=]?\s*(-?\d+(?:\.\d+)?)(?:[\s,;]+ph\s*[:=]?\s*(-?\d+(?:\.\d+)?))?/i);
-    const match = dataLine || labeledLine;
-    if (!match) return;
-
-    const nitrogen = Number(match[1]);
-    const phosphorus = Number(match[2]);
-    const potassium = Number(match[3]);
-    if (![nitrogen, phosphorus, potassium].every(usableNutrient)) return;
-    if (nitrogen === 0 && phosphorus === 0 && potassium === 0) return;
-
-    saveReading(nitrogen, phosphorus, potassium, usablePh(Number(match[4])));
-}
-
-function wantedPort() {
-    return (process.env.ARDUINO_PORT || "auto").trim();
-}
-
-function looksLikeSensor(port) {
-    const label = [port.manufacturer, port.friendlyName, port.pnpId, port.vendorId].join(" ");
-    return /arduino|wch|1a86|ch340|ch341|cp210|silicon|ftdi|usb serial|usb-serial/i.test(label);
-}
-
-function pickPort(ports, wanted) {
-    if (wanted && wanted !== "auto") {
-        const exact = ports.find((port) => port.path.toLowerCase() === wanted.toLowerCase());
-        if (exact) return exact;
     }
-    return ports.find(looksLikeSensor) || ((!wanted || wanted === "auto") ? ports[0] : null) || null;
+
+    // 4. Multi-line labeled format: Nitrogen: 45 / Phosphorus: 22 / Potassium: 38 / pH: 6.5 / Moisture: 55
+    const match = line.match(/^(Nitrogen|Phosphorus|Potassium|pH|Soil\s*Moisture|Moisture)\s*[:=]\s*(\d+(?:\.\d+)?)/i);
+    if (!match) return null;
+
+    const rawKey = match[1].toLowerCase().replace(/\s+/g, "");
+    const key = {
+        nitrogen: "n",
+        phosphorus: "p",
+        potassium: "k",
+        ph: "ph",
+        moisture: "moisture",
+        soilmoisture: "moisture"
+    }[rawKey];
+
+    if (!key) return null;
+    serialReading[key] = Number(match[2]);
+    if ([serialReading.n, serialReading.p, serialReading.k].every((value) => value !== null)) {
+        const saved = saveReading(
+            serialReading.n,
+            serialReading.p,
+            serialReading.k,
+            serialReading.ph,
+            serialReading.moisture,
+            "serial"
+        );
+        serialReading = { n: null, p: null, k: null, ph: null, moisture: null };
+        return saved;
+    }
+    return null;
 }
 
-function closePort() {
-    const port = activePort;
-    activePort = null;
-    if (!port) return;
+async function detectArduinoPort() {
+    if (EXPLICIT_PORT) return EXPLICIT_PORT;
+    if (!SerialPort?.list) return null;
+
     try {
-        if (port.isOpen) port.close();
-    } catch (error) {
-        console.log("Could not close sensor port:", error.message);
+        const ports = await SerialPort.list();
+        const likely = ports.find((port) => {
+            const meta = `${port.manufacturer || ""} ${port.friendlyName || ""} ${port.path || ""}`.toLowerCase();
+            return /arduino|ch340|cp210|ftdi|usb serial|silicon labs|wch/.test(meta);
+        });
+        return likely ? likely.path : null;
+    } catch {
+        return null;
     }
 }
 
-async function scanForSensor() {
-    if (activePort) return;
-
-    const wanted = wantedPort();
-    if (!wanted || wanted === "none" || wanted === "disabled") {
-        setHardware("disconnected", null, "Plug the Arduino into this computer with a data USB cable for live soil readings.");
-        if (process.env.SENSOR_DEMO === "true") startDemoReadings();
-        return;
-    }
-
-    let SerialPort;
-    let ReadlineParser;
-    try {
-        ({ SerialPort } = require("serialport"));
-        ({ ReadlineParser } = require("@serialport/parser-readline"));
-    } catch (error) {
-        setHardware("error", null, "The serial port library is not installed, so the sensor cannot connect.");
-        return;
-    }
-
-    let ports = [];
-    try {
-        ports = await SerialPort.list();
-    } catch (error) {
-        setHardware("error", null, "Could not check USB ports for the sensor.");
-        return;
-    }
-
-    const match = pickPort(ports, wanted);
-    if (!match) {
-        const where = wanted !== "auto" ? ` Configured port ${wanted} is not present.` : "";
-        setHardware("disconnected", null, `No sensor is plugged in.${where} Connect the Arduino with a data USB cable.`);
-        if (process.env.SENSOR_DEMO === "true") startDemoReadings();
-        return;
-    }
-
-    const port = new SerialPort({ path: match.path, baudRate: BAUD_RATE, autoOpen: false });
-    activePort = port;
-    const parser = port.pipe(new ReadlineParser({ delimiter: "\n" }));
-    parser.on("data", parseSerialLine);
-
-    port.on("close", () => {
-        if (activePort === port) activePort = null;
+async function startSensorListener() {
+    if (process.env.DISABLE_SERIAL === "true" || !SerialPort || !ReadlineParser) {
+        console.log("ℹ️ Serial sensor listener disabled (use browser Web Serial or POST /api/sensor/reading).");
         clearReading();
-        setHardware("disconnected", null, "Sensor unplugged. Connect the Arduino USB cable again.");
-    });
+        return;
+    }
 
-    port.on("error", (error) => {
-        console.log(`Arduino serial error (${match.path}):`, error.message);
-        if (activePort === port) activePort = null;
-        setHardware("disconnected", match.path, `Could not read ${match.path}. Unplug the Arduino and plug it back in.`);
-    });
+    const portName = await detectArduinoPort();
+    if (!portName) {
+        console.log("ℹ️ No Arduino USB serial port detected. You can plug one in and use Connect Sensor in the browser.");
+        clearReading();
+        return;
+    }
 
-    port.open((error) => {
-        if (error) {
-            if (activePort === port) activePort = null;
-            console.log(`Arduino serial error (${match.path}):`, error.message);
-            setHardware("disconnected", match.path, `Could not open ${match.path}. Close the Arduino IDE serial monitor and plug the board in again.`);
-            return;
-        }
-        setHardware("waiting", match.path, `Arduino found on ${match.path}. Waiting for soil readings.`);
-        console.log(`Arduino connected on ${match.path}`);
-    });
-}
+    try {
+        const port = new SerialPort({ path: portName, baudRate: BAUD_RATE, autoOpen: true });
+        const parser = port.pipe(new ReadlineParser({ delimiter: "\n" }));
 
-function startSensorListener() {
-    if (started) return;
-    started = true;
-    scanForSensor().catch((error) => console.log("Sensor scan failed:", error.message));
-    scanTimer = setInterval(() => {
-        scanForSensor().catch((error) => console.log("Sensor scan failed:", error.message));
-    }, SCAN_MS);
-    scanTimer.unref?.();
+        port.on("open", () => {
+            activePortName = portName;
+            console.log(`✅ Arduino connected on ${portName} @ ${BAUD_RATE} baud`);
+            clearReading();
+            activePortName = portName;
+        });
+
+        port.on("error", (err) => {
+            console.log(`⚠️ Arduino serial unavailable (${portName}): ${err.message}`);
+            clearReading();
+        });
+
+        port.on("close", () => {
+            clearReading();
+        });
+
+        parser.on("data", (line) => {
+            parseSerialLine(String(line).trim());
+        });
+    } catch (err) {
+        console.log(`⚠️ Could not open Arduino port (${portName}): ${err.message}`);
+        clearReading();
+    }
 }
 
 function getLatestReading() {
     return latestReading;
 }
 
-function getHardwareStatus() {
-    return hardware;
+function getSensorStatus() {
+    return {
+        serialEnabled: process.env.DISABLE_SERIAL !== "true" && Boolean(SerialPort),
+        activePort: activePortName,
+        connected: latestReading.connected,
+        source: latestReading.source,
+        updatedAt: latestReading.updatedAt
+    };
 }
 
-module.exports = { startSensorListener, getLatestReading, getHardwareStatus, parseSerialLine, closePort };
+module.exports = { startSensorListener, getLatestReading, getSensorStatus, parseSerialLine, saveReading };

@@ -1,6 +1,9 @@
-node_modules
-backend/node_modules
+node_modules/
+backend/node_modules/
 backend/.env
 .env
-backend/tmp-*
 *.log
+.git/
+.vscode/
+.hintrc
+text

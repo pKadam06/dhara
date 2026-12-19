@@ -1,197 +1,136 @@
 const express = require("express");
-const crypto = require("node:crypto");
-const dns = require("node:dns");
-const https = require("node:https");
-const axios = require("axios");
 const router = express.Router();
 
-dns.setDefaultResultOrder("ipv4first");
-const ipv4Agent = new https.Agent({ family: 4, keepAlive: true });
-
+const DATA_GOV_KEY = process.env.DATA_GOV_KEY || "579b464db66ec23bdd000001cdd3946e44ce4aad7209ff7b23ac571b";
 const RESOURCE = "9ef84268-d588-465a-a308-a864a43d0070";
-const SAMPLE_KEY = "579b464db66ec23bdd000001cdd3946e44ce4aad7209ff7b23ac571b";
-const REFRESH_MS = 5 * 60 * 1000;
-const MANDI_STATES = ["Maharashtra", "Uttar Pradesh", "Punjab", "Madhya Pradesh", "Karnataka"];
-let cachedRecords = null;
-let cachedAt = 0;
-let sourceUpdated = null;
 
-function apiKey() {
-    return process.env.DATA_GOV_KEY?.trim() || SAMPLE_KEY;
+const cache = new Map();
+const CACHE_TTL_MS = 5 * 60 * 1000;
+
+function toTitleCase(value) {
+    return value
+        .trim()
+        .toLowerCase()
+        .replace(/\b\w/g, (ch) => ch.toUpperCase());
 }
 
-function revisionOf(records) {
-    const body = records.map((item) => [
-        item.state,
-        item.district,
-        item.market,
-        item.commodity,
-        item.variety,
-        item.arrival_date,
-        item.min_price,
-        item.max_price,
-        item.modal_price
-    ].join("|")).join("\n");
-    return crypto.createHash("sha1").update(body).digest("hex").slice(0, 12);
-}
-
-function remember(records, updated) {
-    if (!records.length) return;
-    cachedRecords = mixRecords(records);
-    cachedAt = Date.now();
-    sourceUpdated = updated || null;
-}
-
-function mixRecords(records) {
-    const groups = new Map();
-    for (const item of records) {
-        const key = item.state || "Other";
-        if (!groups.has(key)) groups.set(key, []);
-        groups.get(key).push(item);
+function getCached(key) {
+    const entry = cache.get(key);
+    if (!entry) return null;
+    if (Date.now() - entry.at > CACHE_TTL_MS) {
+        cache.delete(key);
+        return null;
     }
-    const mixed = [];
-    const lists = [...groups.values()];
-    let pending = true;
-    while (pending) {
-        pending = false;
-        for (const list of lists) {
-            if (list.length) {
-                mixed.push(list.shift());
-                pending = true;
-            }
-        }
-    }
-    return mixed;
+    return entry.value;
 }
 
-function normalizeMandi(item) {
-    return {
-        state: item.state,
-        district: item.district,
-        market: String(item.market || "").trim(),
-        commodity: item.commodity,
-        variety: item.variety,
-        arrival_date: item.arrival_date,
-        min_price: item.min_price,
-        max_price: item.max_price,
-        modal_price: item.modal_price
-    };
-}
-
-async function fetchOfficial() {
-    const response = await axios.get(`https://api.data.gov.in/resource/${RESOURCE}`, {
-        params: {
-            "api-key": apiKey(),
-            format: "json",
-            limit: "40"
-        },
-        timeout: 8000,
-        httpsAgent: ipv4Agent,
-        headers: {
-            Accept: "application/json",
-            "User-Agent": "DHARA/1.0"
-        },
-        validateStatus: () => true
+async function fetchMarketRecords({ state, commodityFilter, date, limit = 100 }) {
+    const params = new URLSearchParams({
+        "api-key": DATA_GOV_KEY,
+        format: "json",
+        limit: String(limit)
     });
-    const data = response.data && typeof response.data === "object" ? response.data : {};
-    if (response.status >= 400 || data.error || !Array.isArray(data.records) || !data.records.length) {
-        const error = new Error(response.status === 429 ? "busy" : "official-unavailable");
-        error.status = response.status;
-        throw error;
+    if (state) {
+        params.set("filters[state]", state);
     }
-    return { records: data.records, updated: data.updated_date || null };
-}
-
-async function fetchMandi() {
-    const batches = await Promise.all(MANDI_STATES.map(async (state) => {
-        const response = await axios.get("https://mandi-api.onrender.com/v1/prices", {
-            params: { state },
-            timeout: 30000,
-            headers: { Accept: "application/json", "User-Agent": "DHARA/1.0" },
-            validateStatus: () => true
-        });
-        const rows = response.data?.data;
-        if (response.status >= 400 || !Array.isArray(rows)) return [];
-        return rows.map(normalizeMandi);
-    }));
-    const records = batches.flat();
-    return { records, updated: records.find((item) => item.arrival_date)?.arrival_date || null };
-}
-
-async function fetchRecords() {
-    if (cachedRecords && Date.now() - cachedAt < REFRESH_MS) {
-        return { records: cachedRecords, stale: false };
+    if (commodityFilter) {
+        params.set("filters[commodity]", commodityFilter);
+    }
+    if (date) {
+        params.set("filters[arrival_date]", date);
     }
 
-    try {
-        const official = await fetchOfficial();
-        remember(official.records, official.updated);
-        return { records: cachedRecords, stale: false };
-    } catch (officialError) {
-        try {
-            const mandi = await fetchMandi();
-            if (mandi.records.length) {
-                remember(mandi.records, mandi.updated);
-                return { records: cachedRecords, stale: false };
-            }
-        } catch (error) {
-            console.error("MARKET FALLBACK:", error.code || error.message);
-        }
-
-        if (cachedRecords) {
-            return { records: cachedRecords, stale: true };
-        }
-
-        const wrapped = new Error(
-            officialError.status === 429
-                ? "Market data is busy right now. Try again in a few minutes."
-                : "Market price service failed"
-        );
-        wrapped.status = officialError.status === 429 ? 429 : 502;
-        wrapped.code = officialError.code || officialError.message;
-        throw wrapped;
-    }
+    const url = `https://api.data.gov.in/resource/${RESOURCE}?${params.toString()}`;
+    const response = await fetch(url);
+    const data = await response.json().catch(() => ({}));
+    return {
+        ok: response.ok,
+        status: response.status,
+        records: Array.isArray(data.records) ? data.records : [],
+        total: Number(data.total || 0)
+    };
 }
 
 router.get("/", async (req, res) => {
     try {
-        const commodity = (req.query.commodity || req.query.q || "").trim().toLowerCase();
-        const state = (req.query.state || "").trim().toLowerCase();
-        const fetched = await fetchRecords();
-        let records = fetched.records;
+        const state = (req.query.state || "").trim();
+        const commodity = (req.query.commodity || req.query.q || "").trim();
+        const requestedDate = (req.query.date || "").trim();
 
-        if (state) {
-            records = records.filter((item) => String(item.state || "").toLowerCase().includes(state));
+        const cacheKey = `${state.toLowerCase()}|${commodity.toLowerCase()}|${requestedDate}`;
+        const cached = getCached(cacheKey);
+        if (cached) {
+            return res.json(cached);
         }
 
-        if (commodity) {
-            records = records.filter((item) => {
-                const haystack = [
-                    item.commodity,
-                    item.variety,
-                    item.market,
-                    item.state,
-                    item.district
-                ].join(" ").toLowerCase();
-                return haystack.includes(commodity);
+        const commodityTitle = commodity ? toTitleCase(commodity) : "";
+        let result = await fetchMarketRecords({
+            state,
+            commodityFilter: commodityTitle,
+            date: requestedDate,
+            limit: 100
+        });
+
+        if (!result.ok) {
+            return res.status(result.status === 429 ? 429 : 502).json({
+                success: false,
+                message: result.status === 429
+                    ? "Market price API rate limit reached. Please try again shortly."
+                    : "Market price service is temporarily unavailable."
             });
         }
 
-        const visible = records.slice(0, 40);
-        res.json({
+        let records = result.records;
+        let usedFallbackDate = false;
+
+        // If exact date returned nothing, retry without date filter.
+        if (!records.length && requestedDate) {
+            const retry = await fetchMarketRecords({
+                state,
+                commodityFilter: commodityTitle,
+                date: "",
+                limit: 100
+            });
+            if (retry.ok) {
+                records = retry.records;
+                usedFallbackDate = true;
+            }
+        }
+
+        // If server-side commodity filter found nothing (e.g., user searched by market/state/partial name),
+        // fall back to broader fetch + client-side substring filtering.
+        if (!records.length && commodity) {
+            const broader = await fetchMarketRecords({
+                state,
+                commodityFilter: "",
+                date: "",
+                limit: 100
+            });
+            if (broader.ok) {
+                const term = commodity.toLowerCase();
+                records = broader.records.filter((item) => {
+                    const haystack = [
+                        item.commodity || "",
+                        item.variety || "",
+                        item.market || "",
+                        item.state || "",
+                        item.district || ""
+                    ].join(" ").toLowerCase();
+                    return haystack.includes(term);
+                });
+            }
+        }
+
+        const payload = {
             success: true,
-            records: visible,
-            revision: revisionOf(visible),
-            updatedAt: cachedAt ? new Date(cachedAt).toISOString() : null,
-            sourceUpdated,
-            stale: fetched.stale
-        });
+            usedFallbackDate,
+            records: records.slice(0, 40)
+        };
+        cache.set(cacheKey, { at: Date.now(), value: payload });
+        res.json(payload);
     } catch (error) {
-        console.error("MARKET ERROR:", error.code || error.message);
-        res.status(error.status || 500).json({
-            success: false,
-            message: error.status ? error.message : "Could not load market prices."
-        });
+        console.error("MARKET ERROR:", error.message);
+        res.status(500).json({ success: false, message: "Could not load market prices." });
     }
 });
 

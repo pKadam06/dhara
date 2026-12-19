@@ -8,21 +8,22 @@ const API_BASE_URL = window.DHARA_API_BASE_URL || (isLocalFrontend
     ? `http://${window.location.hostname || "localhost"}:5000/api`
     : `${window.location.origin}/api`);
 
+function getStoredToken() {
+    return localStorage.getItem("dharaToken") || sessionStorage.getItem("dharaToken") || "";
+}
+
+function getStoredUser() {
+    try {
+        const raw = localStorage.getItem("dharaUser") || sessionStorage.getItem("dharaUser");
+        return raw ? JSON.parse(raw) : null;
+    } catch {
+        return null;
+    }
+}
+
 function authHeaders(extra = {}) {
-    return {
-        ...extra,
-        Authorization: `Bearer ${localStorage.getItem("dharaToken") || ""}`
-    };
-}
-
-function redirectToLogin() {
-    localStorage.removeItem("dharaToken");
-    localStorage.removeItem("dharaUser");
-    window.location.replace("login.html");
-}
-
-if (!localStorage.getItem("dharaToken")) {
-    window.location.replace("login.html");
+    const token = getStoredToken();
+    return token ? { ...extra, Authorization: `Bearer ${token}` } : { ...extra };
 }
 
 const translations = {
@@ -49,7 +50,7 @@ const translations = {
         humidity: "Humidity",
         wind: "Wind",
         soilSensor: "Soil Sensor",
-        refreshReadings: "Refresh Readings",
+        connectSensor: "Connect Sensor",
         fertilizerText: "Enter your soil NPK values or connect the sensor.",
         nitrogenLabel: "Nitrogen (N)",
         phosphorusLabel: "Phosphorus (P)",
@@ -110,7 +111,7 @@ const translations = {
         humidity: "नमी",
         wind: "हवा",
         soilSensor: "मिट्टी सेंसर",
-        refreshReadings: "रीडिंग रीफ्रेश करें",
+        connectSensor: "सेंसर कनेक्ट करें",
         fertilizerText: "अपनी मिट्टी के NPK मान दर्ज करें या सेंसर कनेक्ट करें।",
         nitrogenLabel: "नाइट्रोजन (N)",
         phosphorusLabel: "फॉस्फोरस (P)",
@@ -160,7 +161,7 @@ const translations = {
         marketPrices: "మార్కెట్ ధరలు",
         aiAssistant: "AI సహాయకుడు",
         logout: "లాగ్‌ఆఫ్",
-        rainProbability: "వర్ష సంభావ్యత:",
+        rainProbability: "వర్షపు అవకాశం:",
         moisture: "తేమ:",
         aiAdvice: "AI సలహా",
         confidence: "నమ్మకం",
@@ -171,7 +172,7 @@ const translations = {
         humidity: "తేమ",
         wind: "గాలి",
         soilSensor: "మట్టి సెన్సార్",
-        refreshReadings: "రీడింగ్‌లను రిఫ్రెష్ చేయండి",
+        connectSensor: "సెన్సార్ కనెక్ట్ చేయండి",
         fertilizerText: "మీ మట్టిలో NPK విలువలు నమోదు చేయండి లేదా సెన్సార్‌ను కనెక్ట్ చేయండి.",
         nitrogenLabel: "నైట్రోజన్ (N)",
         phosphorusLabel: "ఫాస్పరస్ (P)",
@@ -199,7 +200,7 @@ const translations = {
         waitingAnswer: "వేచి ఉంది...",
         chatPlaceholder: "పంట గురించి ఏమైనా అడగండి...",
         community: "కమ్యూనిటీ",
-        communityIntro: "ప్రశ్నలు అడగండి, పంట అనుభవాలను పంచుకోండి, మరియు మీ నెట్‌వర్క్‌లోని రైతుల నుండి ఆచరణాత్మక సలహాలు పొందండి.",
+        communityIntro: "ప్రశ్నలు అడగండి, మట్టిని మరియు పంట అనుభవాలను పంచుకోండి, మరియు మీ నెట్వర్క్‌లో ఉన్న రైతుల నుండి ప్రాక్టికల్ సలహాలు పొందండి.",
         sharePost: "పోస్ట్ షేర్ చేయండి",
         communityAll: "అన్ని",
         communityCrops: "పంటలు",
@@ -232,7 +233,7 @@ const translations = {
         humidity: "आर्द्रता",
         wind: "वारा",
         soilSensor: "माती सेंसर",
-        refreshReadings: "रीडिंग रीफ्रेश करा",
+        connectSensor: "सेंसर जोडा",
         fertilizerText: "मातीचे NPK मूल्य प्रविष्ट करा किंवा सेंसर जोडा.",
         nitrogenLabel: "नायट्रोजन (N)",
         phosphorusLabel: "फॉस्फरस (P)",
@@ -293,7 +294,7 @@ const translations = {
         humidity: "আর্দ্রতা",
         wind: "বাতাস",
         soilSensor: "মাটি সেন্সর",
-        refreshReadings: "রিডিং রিফ্রেশ করুন",
+        connectSensor: "সেন্সর কানেক্ট করুন",
         fertilizerText: "মাটির NPK মান লিখুন অথবা সেন্সর কানেক্ট করুন।",
         nitrogenLabel: "নাইট্রোজেন (N)",
         phosphorusLabel: "ফসফরাস (P)",
@@ -336,16 +337,19 @@ const translations = {
 let latitude = null;
 let longitude = null;
 let weatherRefreshTimer = null;
-let marketRefreshTimer = null;
-let marketRevision = "";
-const marketPricesSeen = new Map();
 let sensorRefreshTimer = null;
 let sensorConnected = false;
+let webSerialActive = false;
+let webSerialReader = null;
+let webSerialPort = null;
+let webSerialPipePromise = null;
 let sensorPH = null;
-let liveWeather = { temp: null, humidity: null, rainfall: null };
-let lastPredictionKey = "";
-let currentLanguage = "en";
-const refreshSensorButton = document.getElementById("refreshSensorBtn");
+let currentLanguage = localStorage.getItem("dharaLang") || "en";
+let activeCommunityFilter = "All";
+let currentDiseasePreviewUrl = null;
+const connectButton = document.getElementById("connectSensorBtn");
+const disconnectButton = document.getElementById("disconnectSensorBtn");
+const sensorBaudSelect = document.getElementById("sensorBaudRate");
 const sensorApiUrl = `${API_BASE_URL}/sensor/latest`;
 const locationCache = new Map();
 const indianStates = [
@@ -357,32 +361,7 @@ const indianStates = [
     "Tamil Nadu", "Telangana", "Tripura", "Uttar Pradesh", "Uttarakhand", "West Bengal"
 ];
 
-const communityPosts = [
-    {
-        id: 1,
-        title: "Best practice for paddy after heavy rain",
-        category: "Crops",
-        message: "After heavy rain, draining the field early in the morning helped reduce fungal stress in paddy. We also avoided overwatering for two days.",
-        votes: 18,
-        comments: ["Good advice — drainage timing matters a lot.", "We used neem spray after the field dried slightly."],
-    },
-    {
-        id: 2,
-        title: "How to spot early pest attack in tomato",
-        category: "Pest Control",
-        message: "Look for curled leaves and small bite marks on the underside of the plant. Early scouting reduces damage by a lot.",
-        votes: 11,
-        comments: ["I check under the leaves every morning.", "Sticky traps helped me catch the pest faster."],
-    },
-    {
-        id: 3,
-        title: "Portable sprinkler for small farms",
-        category: "Equipment & Tools",
-        message: "A 12-meter portable sprinkler is perfect for smaller plots and helps with even residue distribution during summer.",
-        votes: 9,
-        comments: ["Works well for vegetable plots.", "Best used before noon when wind is low."],
-    },
-];
+let communityPosts = [];
 
 
 // =============================
@@ -430,6 +409,7 @@ async function loadIpFallback() {
         await reverseGeocode();
         await loadWeather();
         await loadForecast();
+        startWeatherRefresh();
     } catch (err) {
         console.error("IP fallback error:", err);
         setText("city", "Location unavailable");
@@ -437,17 +417,7 @@ async function loadIpFallback() {
     }
 }
 
-async function success(position) {
-
-    latitude = position.coords.latitude;
-    longitude = position.coords.longitude;
-
-    await reverseGeocode();
-
-    await loadWeather();
-
-    await loadForecast();
-
+function startWeatherRefresh() {
     if (!weatherRefreshTimer) {
         weatherRefreshTimer = setInterval(async () => {
             if (latitude !== null && longitude !== null) {
@@ -456,7 +426,16 @@ async function success(position) {
             }
         }, 5 * 60 * 1000);
     }
+}
 
+async function success(position) {
+    latitude = position.coords.latitude;
+    longitude = position.coords.longitude;
+
+    await reverseGeocode();
+    await loadWeather();
+    await loadForecast();
+    startWeatherRefresh();
 }
 
 function error(err) {
@@ -515,101 +494,71 @@ async function reverseGeocode() {
 // WEATHER (current)
 // =============================
 
-async function loadWeather(){
-
+async function loadWeather() {
     if (latitude === null || longitude === null) return;
 
-    try{
-
+    try {
         const response = await fetch(
             `${API_BASE_URL}/weather/current?lat=${encodeURIComponent(latitude)}&lon=${encodeURIComponent(longitude)}`
         );
+        const payload = await response.json();
+        const weather = payload.data;
 
-        const weather = await response.json();
-        if (!response.ok || !weather.main || !weather.weather?.length) {
-            throw new Error(weather.message || "Weather unavailable");
+        if (!response.ok || !payload.success || !weather?.main || !weather.weather?.length) {
+            throw new Error(payload.message || "Weather unavailable");
         }
-
-        console.log(weather);
 
         const temp = Math.round(weather.main.temp);
         const condition = weather.weather[0].main;
-        const rainfall = Number(weather.rain?.["1h"] ?? weather.rain?.["3h"]);
-        liveWeather = {
-            temp,
-            humidity: Number(weather.main.humidity),
-            rainfall: Number.isFinite(rainfall) ? rainfall : null
-        };
+        const windKmh = Math.round(Number(weather.wind?.speed || 0) * 3.6);
 
-        setText("temperature", temp + "°C");
-
-        setText("temp", temp + "°C");
-
-        setText("humidity", weather.main.humidity + "%");
-
-        const windKmh = Number(weather.wind?.speed) * 3.6;
-        setText("wind", Number.isFinite(windKmh) ? `${windKmh.toFixed(1)} km/h` : "--");
-
+        setText("temperature", `${temp}°C`);
+        setText("temp", `${temp}°C`);
+        setText("humidity", `${weather.main.humidity}%`);
+        setText("wind", `${windKmh} km/h`);
         setText("condition", condition);
-        setText("weatherStatus", condition + " • " + temp + "°C");
-        setText("temp", temp + "°C");
+        setText("weatherStatus", `${condition} • ${temp}°C`);
 
-        // Match the weather icon to the real condition
         setWeatherIcon(condition);
-
-        // Farm alerts based on real weather
         updateFarmAlerts(condition, temp);
-        if (sensorConnected) {
-            applyWeatherToCropForm();
-            refreshPrediction();
-        }
 
-    }
-
-    catch(err){
-
+        // Gently pre-fill crop recommendation temperature & humidity if blank
+        const cropTemp = document.getElementById("cropTemp");
+        const cropHumidity = document.getElementById("cropHumidity");
+        if (cropTemp && !cropTemp.value) cropTemp.value = temp;
+        if (cropHumidity && !cropHumidity.value) cropHumidity.value = weather.main.humidity;
+    } catch (err) {
         console.error("Weather error:", err);
-        setText("condition", err.message || "Weather unavailable");
-        setText("weatherStatus", "Weather unavailable");
-
+        setText("condition", "Weather unavailable");
     }
-
 }
-
 
 // =============================
 // FORECAST (real rain probability)
 // =============================
 
-async function loadForecast(){
-
+async function loadForecast() {
     if (latitude === null || longitude === null) return;
 
-    try{
-
+    try {
         const response = await fetch(
             `${API_BASE_URL}/weather/forecast?lat=${encodeURIComponent(latitude)}&lon=${encodeURIComponent(longitude)}`
         );
+        const payload = await response.json();
+        const data = payload.data;
 
-        const data = await response.json();
-        if (!response.ok || !data.list?.length) {
-            throw new Error(data.message || "Forecast unavailable");
+        if (!response.ok || !payload.success || !Array.isArray(data?.list) || !data.list.length) {
+            throw new Error(payload.message || "Forecast unavailable");
         }
 
         const next24 = data.list.slice(0, 8);
-        const maxPop = Math.max(...next24.map(item => Number(item.pop || 0)));
+        const maxPop = Math.max(...next24.map((item) => Number(item.pop || 0)));
         const rainChance = Math.round(maxPop * 100);
 
-        setText("rainChance", rainChance + "%");
-
-    }
-
-    catch(err){
-
+        setText("rainChance", `${rainChance}%`);
+    } catch (err) {
         console.error("Forecast error:", err);
-
     }
-
 }
 
 
@@ -677,78 +626,266 @@ function updateFarmAlerts(condition, temp) {
 }
 
 
-refreshSensorButton?.addEventListener("click", () => {
-    loadSensorReading().catch((error) => console.error("Sensor reading error:", error));
+// =============================
+// CONNECT SENSOR (Web Serial + Backend Arduino + IoT HTTP)
+// =============================
+
+const webSerialBuffer = { n: null, p: null, k: null, ph: null, moisture: null };
+
+function applyLiveSensorReading(reading, sourceLabel = "Live Arduino Reading") {
+    const n = Number(reading.n);
+    const p = Number(reading.p);
+    const k = Number(reading.k);
+    if (![n, p, k].every(Number.isFinite)) return;
+
+    setText("nitrogen", n);
+    setText("phosphorus", p);
+    setText("potassium", k);
+    setText("soilCardNitrogen", n);
+    setText("soilCardPhosphorus", p);
+    setText("soilCardPotassium", k);
+    setText("soilScore", getSoilScore({ n, p, k }));
+    setText("soilMoisture", Number.isFinite(Number(reading.moisture)) && reading.moisture !== null ? `${reading.moisture}%` : "N/A");
+    setText("sensorStatus", `🟢 ${sourceLabel}`);
+    setText("soilHealthStatus", `NPK readings received at ${formatReadingTime(reading.updatedAt)}`);
+    setText("soilSuggestion", getSoilSuggestion({ n, p, k }));
+    sensorPH = Number.isFinite(Number(reading.ph)) && reading.ph !== null ? Number(reading.ph) : null;
+
+    const pairs = [
+        ["nValue", n],
+        ["pValue", p],
+        ["kValue", k],
+        ["cropN", n],
+        ["cropP", p],
+        ["cropK", k]
+    ];
+    pairs.forEach(([id, val]) => {
+        const input = document.getElementById(id);
+        if (input) input.value = val;
+    });
+    if (sensorPH !== null) {
+        const phInput = document.getElementById("cropPH");
+        if (phInput) phInput.value = sensorPH;
+    }
+
+    setText("fertilizerSensorStatus", `${sourceLabel} updated at ${formatReadingTime(reading.updatedAt)}.`);
+    sensorConnected = true;
+}
+
+function handleWebSerialLine(line) {
+    const trimmed = line.trim();
+    if (!trimmed) return;
+
+    setText("sensorDebugText", `Last reading line: ${trimmed.slice(0, 120)}`);
+
+    // 1. JSON: {"n":45,"p":22,"k":38,"ph":6.5,"moisture":55}
+    if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+        try {
+            const obj = JSON.parse(trimmed);
+            const n = obj.n ?? obj.N ?? obj.nitrogen ?? obj.Nitrogen;
+            const p = obj.p ?? obj.P ?? obj.phosphorus ?? obj.Phosphorus;
+            const k = obj.k ?? obj.K ?? obj.potassium ?? obj.Potassium;
+            const ph = obj.ph ?? obj.pH ?? obj.PH ?? null;
+            const moisture = obj.moisture ?? obj.Moisture ?? obj.humidity ?? null;
+            if ([n, p, k].every((v) => v !== undefined && Number.isFinite(Number(v)))) {
+                applyLiveSensorReading({ n, p, k, ph, moisture, updatedAt: new Date().toISOString() }, "USB Sensor Connected");
+            }
+        } catch {
+            // Ignore partial JSON line
+        }
+        return;
+    }
+
+    // 2. CSV: DATA,n,p,k[,ph[,moisture]]
+    if (trimmed.toUpperCase().startsWith("DATA,")) {
+        const parts = trimmed.split(",").map((part) => part.trim());
+        if (parts.length >= 4 && parts.length <= 6) {
+            const n = Number(parts[1]);
+            const p = Number(parts[2]);
+            const k = Number(parts[3]);
+            const ph = parts[4] !== undefined && parts[4] !== "" ? Number(parts[4]) : null;
+            const moisture = parts[5] !== undefined && parts[5] !== "" ? Number(parts[5]) : null;
+            if ([n, p, k].every(Number.isFinite)) {
+                applyLiveSensorReading({
+                    n, p, k,
+                    ph: Number.isFinite(ph) ? ph : null,
+                    moisture: Number.isFinite(moisture) ? moisture : null,
+                    updatedAt: new Date().toISOString()
+                }, "USB Sensor Connected");
+            }
+        }
+        return;
+    }
+
+    // 3. Inline shorthand: N:45 P:22 K:38 (or N=45,P=22,K=38)
+    const inlineN = trimmed.match(/\bN\s*[:=]\s*(\d+(?:\.\d+)?)/i);
+    const inlineP = trimmed.match(/\bP\s*[:=]\s*(\d+(?:\.\d+)?)/i);
+    const inlineK = trimmed.match(/\bK\s*[:=]\s*(\d+(?:\.\d+)?)/i);
+    if (inlineN && inlineP && inlineK) {
+        const inlinePh = trimmed.match(/\bpH\s*[:=]\s*(\d+(?:\.\d+)?)/i);
+        const inlineMoist = trimmed.match(/\b(?:moisture|moist|m)\s*[:=]\s*(\d+(?:\.\d+)?)/i);
+        applyLiveSensorReading({
+            n: Number(inlineN[1]),
+            p: Number(inlineP[1]),
+            k: Number(inlineK[1]),
+            ph: inlinePh ? Number(inlinePh[1]) : null,
+            moisture: inlineMoist ? Number(inlineMoist[1]) : null,
+            updatedAt: new Date().toISOString()
+        }, "USB Sensor Connected");
+        return;
+    }
+
+    // 4. Labeled multi-line: Nitrogen: 45 / Phosphorus: 22 / Potassium: 38 / pH: 6.5 / Moisture: 55
+    const match = trimmed.match(/^(Nitrogen|Phosphorus|Potassium|pH|Soil\s*Moisture|Moisture)\s*[:=]\s*(\d+(?:\.\d+)?)/i);
+    if (!match) return;
+
+    const rawKey = match[1].toLowerCase().replace(/\s+/g, "");
+    const key = {
+        nitrogen: "n",
+        phosphorus: "p",
+        potassium: "k",
+        ph: "ph",
+        moisture: "moisture",
+        soilmoisture: "moisture"
+    }[rawKey];
+    if (!key) return;
+
+    webSerialBuffer[key] = Number(match[2]);
+    if ([webSerialBuffer.n, webSerialBuffer.p, webSerialBuffer.k].every((v) => v !== null)) {
+        applyLiveSensorReading({
+            ...webSerialBuffer,
+            updatedAt: new Date().toISOString()
+        }, "USB Sensor Connected");
+        webSerialBuffer.n = null;
+        webSerialBuffer.p = null;
+        webSerialBuffer.k = null;
+        webSerialBuffer.ph = null;
+        webSerialBuffer.moisture = null;
+    }
+}
+
+async function disconnectWebSerial() {
+    webSerialActive = false;
+    try {
+        if (webSerialReader) {
+            await webSerialReader.cancel().catch(() => {});
+            webSerialReader = null;
+        }
+        if (webSerialPipePromise) {
+            await webSerialPipePromise.catch(() => {});
+            webSerialPipePromise = null;
+        }
+        if (webSerialPort) {
+            await webSerialPort.close().catch(() => {});
+            webSerialPort = null;
+        }
+    } catch (err) {
+        console.warn("Serial disconnect warning:", err);
+    }
+
+    if (connectButton) connectButton.hidden = false;
+    if (disconnectButton) disconnectButton.hidden = true;
+    if (sensorBaudSelect) sensorBaudSelect.disabled = false;
+    sensorConnected = false;
+    sensorPH = null;
+    setText("sensorStatus", "⚪ No Sensor Connected");
+    setText("soilHealthStatus", "Waiting for sensor...");
+    setText("soilSuggestion", "Connect an Arduino sensor or enter NPK values manually in the Fertilizer Calculator.");
+    setText("fertilizerSensorStatus", "Sensor disconnected — manual NPK input mode is active.");
+    setText("sensorDebugText", "Disconnected. Ready to reconnect anytime.");
+}
+
+disconnectButton?.addEventListener("click", () => {
+    disconnectWebSerial().catch((err) => console.error("Disconnect error:", err));
+});
+
+connectButton?.addEventListener("click", async () => {
+    if (!("serial" in navigator)) {
+        setText("sensorStatus", "⚪ Web Serial not supported (use Chrome/Edge)");
+        setText("soilHealthStatus", "Sensor hardware unavailable in this browser");
+        setText("soilSuggestion", "Open DHARA in Chrome or Edge on desktop to connect USB hardware, or enter NPK values manually.");
+        setText("sensorDebugText", "Web Serial requires desktop Chrome or Edge on localhost or HTTPS.");
+        return;
+    }
+
+    const baudRate = Number(sensorBaudSelect?.value) || 9600;
+
+    try {
+        webSerialPort = await navigator.serial.requestPort();
+        await webSerialPort.open({ baudRate });
+
+        webSerialActive = true;
+        sensorConnected = true;
+        connectButton.hidden = true;
+        if (disconnectButton) disconnectButton.hidden = false;
+        if (sensorBaudSelect) sensorBaudSelect.disabled = true;
+
+        setText("sensorStatus", `🟢 USB Connected (${baudRate} baud)`);
+        setText("soilHealthStatus", "Waiting for live sensor readings...");
+        setText("soilSuggestion", "Sensor hardware is connected. Streaming NPK data...");
+        setText("fertilizerSensorStatus", "USB sensor connected. Waiting for reading...");
+        setText("sensorDebugText", `Listening at ${baudRate} baud... waiting for first line from hardware.`);
+
+        const decoder = new TextDecoderStream();
+        webSerialPipePromise = webSerialPort.readable.pipeTo(decoder.writable).catch(() => {});
+        webSerialReader = decoder.readable.getReader();
+
+        let buffer = "";
+        while (webSerialActive) {
+            const { value, done } = await webSerialReader.read();
+            if (done) break;
+            buffer += value;
+            const lines = buffer.split(/\r?\n/);
+            buffer = lines.pop() || "";
+            lines.forEach(handleWebSerialLine);
+        }
+    } catch (err) {
+        console.log("Hardware connection cancelled or unavailable:", err);
+        if (webSerialActive || webSerialPort) {
+            await disconnectWebSerial();
+        } else {
+            setText("sensorDebugText", "Connection cancelled or port is busy (close Arduino Serial Monitor first).");
+        }
+    }
 });
 
 async function loadSensorReading() {
+    if (webSerialActive) return;
+
     try {
         const response = await fetch(sensorApiUrl);
         const data = await response.json();
         const reading = data.reading || {};
+        const hardwareConnected = reading.connected === true;
         const hasReading = [reading.n, reading.p, reading.k]
             .every((value) => Number.isFinite(Number(value)));
-        const isArduino = reading.source === "arduino" && reading.connected === true;
-        const isDemo = reading.source === "demo" && hasReading;
 
-        if ((!isArduino && !isDemo) || !hasReading) {
-            clearSensorDisplay(data.hardware?.message);
+        if (!hardwareConnected || !hasReading) {
+            clearSensorDisplay();
             return;
         }
 
-        setText("nitrogen", reading.n);
-        setText("phosphorus", reading.p);
-        setText("potassium", reading.k);
-        setText("soilCardNitrogen", reading.n);
-        setText("soilCardPhosphorus", reading.p);
-        setText("soilCardPotassium", reading.k);
-        setText("soilScore", getSoilScore(reading));
-        setText("soilMoisture", "N/A");
-        setText("sensorStatus", reading.source === "demo"
-            ? "🟡 Demo NPK. Plug in the Arduino for live soil values."
-            : "🟢 Live Arduino Reading");
-        setText("soilHealthStatus", `NPK readings received at ${formatReadingTime(reading.updatedAt)}`);
-        setText("soilSuggestion", getSoilSuggestion(reading));
-        sensorPH = Number.isFinite(Number(reading.ph)) ? Number(reading.ph) : null;
-        sensorConnected = isArduino;
-        if (isArduino) {
-            const age = Date.now() - new Date(reading.updatedAt).getTime();
-            if (!Number.isFinite(age) || age > 30000) {
-                clearSensorDisplay("Arduino connected, but no soil reading has arrived in the last 30 seconds.");
-                return;
-            }
-            setLiveInput("nValue", reading.n, "sensor");
-            setLiveInput("pValue", reading.p, "sensor");
-            setLiveInput("kValue", reading.k, "sensor");
-            setLiveInput("cropN", reading.n, "sensor");
-            setLiveInput("cropP", reading.p, "sensor");
-            setLiveInput("cropK", reading.k, "sensor");
-            if (sensorPH !== null) setLiveInput("cropPH", sensorPH, "sensor");
-            applyWeatherToCropForm();
-            refreshPrediction();
-            setText("fertilizerSensorStatus", `Live Arduino values updated at ${formatReadingTime(reading.updatedAt)}.`);
-        } else {
-            setText("fertilizerSensorStatus", "Demo values are for preview only. Connect the Arduino before calculating fertilizer.");
-        }
+        applyLiveSensorReading(reading, "Live Arduino Reading");
     } catch (error) {
         console.error("Sensor reading error:", error);
         clearSensorDisplay();
     }
 }
 
-function clearSensorDisplay(message) {
-    ["nitrogen", "phosphorus", "potassium", "soilCardNitrogen", "soilCardPhosphorus", "soilCardPotassium"]
-        .forEach((id) => setText(id, "--"));
+function clearSensorDisplay() {
+    if (sensorConnected) {
+        ["nitrogen", "phosphorus", "potassium", "soilCardNitrogen", "soilCardPhosphorus", "soilCardPotassium"]
+            .forEach((id) => setText(id, "--"));
+        setText("soilScore", "--");
+        setText("soilMoisture", "--%");
+        setText("sensorStatus", "⚪ No Sensor Connected");
+        setText("soilHealthStatus", "Waiting for sensor...");
+        setText("soilSuggestion", "Connect an Arduino sensor or enter NPK values manually in the Fertilizer Calculator.");
+    }
     sensorConnected = false;
     sensorPH = null;
-    setText("soilScore", "--");
-    setText("soilMoisture", "--%");
-    setText("sensorStatus", message ? `⚪ ${message}` : "⚪ No Sensor Connected");
-    setText("soilHealthStatus", "Waiting for sensor...");
-    setText("soilSuggestion", message || "Connect the physical sensor hardware to unlock live readings.");
-    setText("fertilizerSensorStatus", message || "No Arduino connected. Fertilizer calculation is unavailable.");
-    clearLiveInputs("sensor");
-    lastPredictionKey = "";
+    // IMPORTANT: never wipe manual values typed by the user in #nValue / #pValue / #kValue!
+    setText("fertilizerSensorStatus", "No Arduino connected — manual NPK input mode is active.");
 }
 
 function formatReadingTime(updatedAt) {
@@ -783,15 +920,30 @@ function buildSoilHealthCard() {
     const name = document.getElementById("farmerName").value.trim();
     const area = document.getElementById("farmerArea").value.trim();
     const card = document.getElementById("soilHealthCard");
-    const nitrogen = document.getElementById("soilCardNitrogen").textContent;
-    const phosphorus = document.getElementById("soilCardPhosphorus").textContent;
-    const potassium = document.getElementById("soilCardPotassium").textContent;
 
-    if (!name || !area || [nitrogen, phosphorus, potassium].includes("--")) {
+    const sensorN = document.getElementById("soilCardNitrogen").textContent;
+    const sensorP = document.getElementById("soilCardPhosphorus").textContent;
+    const sensorK = document.getElementById("soilCardPotassium").textContent;
+
+    const manualN = document.getElementById("nValue")?.value.trim();
+    const manualP = document.getElementById("pValue")?.value.trim();
+    const manualK = document.getElementById("kValue")?.value.trim();
+
+    const usingSensor = ![sensorN, sensorP, sensorK].includes("--");
+    const nitrogen = usingSensor ? sensorN : manualN;
+    const phosphorus = usingSensor ? sensorP : manualP;
+    const potassium = usingSensor ? sensorK : manualK;
+
+    if (!name || !area || !nitrogen || !phosphorus || !potassium) {
         card.hidden = false;
-        card.innerHTML = "<strong>Complete the farmer name, farm area, and connect the Arduino sensor first.</strong>";
+        card.innerHTML = "<strong>Please enter your farmer name, farm area, and connect an Arduino sensor (or enter NPK values in the Fertilizer Calculator above).</strong>";
         return;
     }
+
+    const readingObj = { n: Number(nitrogen), p: Number(phosphorus), k: Number(potassium) };
+    const assessmentScore = usingSensor ? document.getElementById("soilScore").textContent : getSoilScore(readingObj);
+    const assessmentSuggestion = usingSensor ? document.getElementById("soilSuggestion").textContent : getSoilSuggestion(readingObj);
+    const dataSource = usingSensor ? "Live Arduino sensor" : "Manual NPK entry";
 
     const details = [
         ["Phone", document.getElementById("farmerPhone").value.trim()],
@@ -799,19 +951,20 @@ function buildSoilHealthCard() {
         ["District", document.getElementById("farmerDistrict").value.trim()],
         ["State", document.getElementById("farmerState").value.trim()],
         ["Farm area", `${area} acres`],
-        ["Current crop", document.getElementById("farmerCrop").value.trim()]
+        ["Current crop", document.getElementById("farmerCrop").value.trim()],
+        ["Data source", dataSource]
     ].filter(([, value]) => value);
 
     card.hidden = false;
     card.innerHTML = `
         <div class="soil-health-card-header">
             <div><span>DHARA</span><h3>Soil Health Card</h3></div>
-            <strong>${new Date().toLocaleDateString()}</strong>
+            <strong>${escapeHtml(new Date().toLocaleDateString())}</strong>
         </div>
         <p><strong>Farmer:</strong> ${escapeHtml(name)}</p>
-        <div class="soil-health-details">${details.map(([label, value]) => `<span><b>${label}</b>${escapeHtml(value)}</span>`).join("")}</div>
-        <div class="soil-health-npk"><span>N <b>${nitrogen}</b></span><span>P <b>${phosphorus}</b></span><span>K <b>${potassium}</b></span></div>
-        <p><strong>Assessment:</strong> ${escapeHtml(document.getElementById("soilScore").textContent)}. ${escapeHtml(document.getElementById("soilSuggestion").textContent)}</p>
+        <div class="soil-health-details">${details.map(([label, value]) => `<span><b>${escapeHtml(label)}</b>${escapeHtml(value)}</span>`).join("")}</div>
+        <div class="soil-health-npk"><span>N <b>${escapeHtml(String(nitrogen))}</b></span><span>P <b>${escapeHtml(String(phosphorus))}</b></span><span>K <b>${escapeHtml(String(potassium))}</b></span></div>
+        <p><strong>Assessment:</strong> ${escapeHtml(assessmentScore)}. ${escapeHtml(assessmentSuggestion)}</p>
         <button type="button" class="print-card-btn" onclick="downloadSoilCardPdf()">Download / Print PDF</button>
     `;
 }
@@ -837,59 +990,32 @@ function escapeHtml(value) {
 // FERTILIZER
 // =============================
 
-function setLiveInput(id, value, source) {
-    const input = document.getElementById(id);
-    if (!input || !Number.isFinite(Number(value))) return;
-    input.value = value;
-    input.dataset.filledBy = source;
-}
+function calculateFertilizer() {
+    const nRaw = document.getElementById("nValue").value.trim();
+    const pRaw = document.getElementById("pValue").value.trim();
+    const kRaw = document.getElementById("kValue").value.trim();
+    const area = Number(document.getElementById("area").value) || 0;
+    const resultBox = document.getElementById("fertilizerResult");
 
-function clearLiveInputs(source) {
-    document.querySelectorAll("input").forEach((input) => {
-        if (input.dataset.filledBy === source) {
-            input.value = "";
-            delete input.dataset.filledBy;
-        }
-    });
-}
-
-function applyWeatherToCropForm() {
-    if (Number.isFinite(liveWeather.temp)) setLiveInput("cropTemp", liveWeather.temp, "weather");
-    if (Number.isFinite(liveWeather.humidity)) setLiveInput("cropHumidity", liveWeather.humidity, "weather");
-}
-
-function optionalNumber(id) {
-    const input = document.getElementById(id);
-    if (!input || String(input.value).trim() === "") return null;
-    const value = Number(input.value);
-    return Number.isFinite(value) ? value : null;
-}
-
-function refreshPrediction() {
-    const key = ["cropN", "cropP", "cropK", "cropPH", "cropTemp", "cropHumidity", "cropRainfall"]
-        .map((id) => optionalNumber(id))
-        .join("|");
-    if (key === lastPredictionKey) return;
-    lastPredictionKey = key;
-    predictCrop();
-}
-
-function calculateFertilizer(){
-
-    const n=Number(document.getElementById("nValue").value) || 0;
-    const p=Number(document.getElementById("pValue").value) || 0;
-    const k=Number(document.getElementById("kValue").value) || 0;
-    const area=Number(document.getElementById("area").value) || 0;
-    const soilPH = sensorPH ?? 6.5;
-    const pHSource = sensorPH === null ? "automatic working estimate" : "live sensor";
-
-    if (!sensorConnected && n + p + k <= 0) {
-        document.getElementById("fertilizerResult").textContent = "Enter nitrogen, phosphorus, and potassium, or plug the Arduino into this computer.";
+    if (nRaw === "" || pRaw === "" || kRaw === "") {
+        resultBox.textContent = "Enter Nitrogen, Phosphorus, and Potassium values (or connect your Arduino sensor).";
         return;
     }
 
-    if(area<=0){
-        document.getElementById("fertilizerResult").textContent = "Enter a farm area greater than zero.";
+    const n = Number(nRaw);
+    const p = Number(pRaw);
+    const k = Number(kRaw);
+    const soilPH = sensorPH ?? 6.5;
+    const pHSource = sensorPH === null ? "estimated neutral pH" : "live sensor";
+    const npkSource = sensorConnected ? "Live Arduino sensor" : "Manual input";
+
+    if (![n, p, k].every((value) => Number.isFinite(value) && value >= 0)) {
+        resultBox.textContent = "Enter valid non-negative NPK values.";
+        return;
+    }
+
+    if (area <= 0) {
+        resultBox.textContent = "Enter a farm area greater than zero.";
         return;
     }
 
@@ -949,7 +1075,7 @@ function calculateFertilizer(){
 
         Organic Compost : <b>${compost.toFixed(1)} kg</b><br><br>
 
-        <small>Soil pH: <b>${soilPH.toFixed(1)} (${pHSource})</b>. ${phMessage} Urea supplies 46% N, DAP supplies 46% P₂O₅ and MOP supplies 60% K₂O. Confirm with a local soil laboratory.</small>
+        <small>Source: <b>${escapeHtml(npkSource)}</b> • Soil pH: <b>${soilPH.toFixed(1)} (${pHSource})</b>. ${phMessage} Urea supplies 46% N, DAP supplies 46% P₂O₅ and MOP supplies 60% K₂O. Confirm with a local soil laboratory.</small>
 
     `;
 
@@ -961,53 +1087,113 @@ function calculateFertilizer(){
 // =============================
 
 function predictCrop() {
+    const nRaw = document.getElementById("cropN").value.trim();
+    const pRaw = document.getElementById("cropP").value.trim();
+    const kRaw = document.getElementById("cropK").value.trim();
+    const tempRaw = document.getElementById("cropTemp").value.trim();
+    const humidityRaw = document.getElementById("cropHumidity").value.trim();
+    const rainfallRaw = document.getElementById("cropRainfall").value.trim();
+    const phRaw = document.getElementById("cropPH").value.trim();
 
-    const measured = {
-        n: optionalNumber("cropN"),
-        p: optionalNumber("cropP"),
-        k: optionalNumber("cropK"),
-        ph: optionalNumber("cropPH"),
-        temp: optionalNumber("cropTemp"),
-        humidity: optionalNumber("cropHumidity"),
-        rainfall: optionalNumber("cropRainfall")
-    };
+    if (![nRaw, pRaw, kRaw, tempRaw, humidityRaw, rainfallRaw, phRaw].some(Boolean)) {
+        document.getElementById("cropResult").innerHTML =
+            '<div class="crop-item"><h3>Enter soil & weather values</h3><p>Fill in at least soil NPK or weather details and click Predict Crops.</p></div>';
+        return;
+    }
 
-    const cropProfiles = [
-        { name: "🌾 Rice", profit: "₹60,000", water: "High", n: [50, 140], p: [15, 70], k: [30, 120], ph: [5.5, 7.2], temp: [22, 35], humidity: [70, 95], rainfall: [150, 400] },
-        { name: "🌾 Wheat", profit: "₹50,000", water: "Medium", n: [40, 130], p: [15, 60], k: [30, 120], ph: [6, 7.5], temp: [12, 25], humidity: [40, 75], rainfall: [40, 120] },
-        { name: "🌽 Maize", profit: "₹45,000", water: "Medium", n: [50, 160], p: [15, 70], k: [35, 140], ph: [5.8, 7.5], temp: [20, 34], humidity: [45, 85], rainfall: [50, 160] },
-        { name: "🧵 Cotton", profit: "₹1,00,000", water: "Medium", n: [40, 140], p: [15, 60], k: [40, 150], ph: [6, 8], temp: [22, 36], humidity: [40, 75], rainfall: [50, 140] },
-        { name: "🌱 Soybean", profit: "₹55,000", water: "Medium", n: [20, 90], p: [20, 70], k: [35, 140], ph: [6, 7.5], temp: [20, 32], humidity: [50, 85], rainfall: [60, 150] },
-        { name: "🍃 Sugarcane", profit: "₹1,20,000", water: "High", n: [70, 200], p: [20, 80], k: [50, 180], ph: [6, 7.8], temp: [22, 36], humidity: [60, 95], rainfall: [120, 320] },
-        { name: "🍅 Tomato", profit: "₹80,000", water: "Medium", n: [60, 160], p: [25, 80], k: [50, 160], ph: [5.8, 7.2], temp: [18, 32], humidity: [50, 85], rainfall: [40, 130] },
-        { name: "🥔 Potato", profit: "₹70,000", water: "Medium", n: [50, 150], p: [25, 80], k: [60, 180], ph: [5.2, 6.8], temp: [14, 26], humidity: [55, 90], rainfall: [40, 120] }
-    ];
+    const n = Number(nRaw) || 0;
+    const p = Number(pRaw) || 0;
+    const k = Number(kRaw) || 0;
+    const temp = tempRaw === "" ? 25 : Number(tempRaw);
+    const humidity = Number(humidityRaw) || 0;
+    const rainfall = Number(rainfallRaw) || 0;
+    const ph = phRaw === "" ? 6.5 : Number(phRaw);
 
-    const factorNames = { n: "nitrogen", p: "phosphorus", k: "potassium", ph: "soil pH", temp: "temperature", humidity: "humidity", rainfall: "rainfall" };
-    let crops = cropProfiles.map((profile) => {
-        const matched = [];
-        const missed = [];
-        Object.keys(factorNames).forEach((factor) => {
-            const value = measured[factor];
-            if (value === null) return;
-            const [min, max] = profile[factor];
-            if (value >= min && value <= max) matched.push(factorNames[factor]);
-            else missed.push(factorNames[factor]);
+    const crops = [];
+
+    // Rice
+    if (rainfall >= 150 && humidity >= 65 && temp >= 20 && temp <= 36) {
+        const bonus = (n >= 40 ? 4 : 0) + (p >= 25 ? 3 : 0);
+        crops.push({
+            name: "🌾 Rice",
+            score: Math.min(98, 88 + bonus),
+            profit: "₹60,000 / acre",
+            water: "High",
+            reason: "Strong rainfall, warm temperature, and humidity suit paddy cultivation."
         });
-        const checked = matched.length + missed.length;
-        return {
-            name: profile.name,
-            profit: profile.profit,
-            water: profile.water,
-            score: checked ? Math.round((matched.length / checked) * 100) : 0,
-            reason: matched.length
-                ? `Matches ${matched.slice(0, 3).join(", ")}.`
-                : "The current readings are outside this crop's preferred range."
-        };
-    }).filter((crop) => crop.score > 0);
+    }
+
+    // Cotton
+    if (ph >= 5.8 && ph <= 8.0 && temp >= 21 && temp <= 38 && k >= 30) {
+        const bonus = (p >= 20 ? 3 : 0) + (n >= 40 ? 3 : 0);
+        crops.push({
+            name: "🧵 Cotton",
+            score: Math.min(95, 84 + bonus),
+            profit: "₹1,00,000 / acre",
+            water: "Medium",
+            reason: "Balanced pH, warm climate, and potassium support healthy cotton bolls."
+        });
+    }
+
+    // Soybean
+    if (n >= 25 && p >= 25 && ph >= 5.8 && ph <= 7.5 && temp >= 18 && temp <= 33) {
+        crops.push({
+            name: "🌱 Soybean",
+            score: n >= 40 ? 90 : 84,
+            profit: "₹55,000 / acre",
+            water: "Medium",
+            reason: "Good nitrogen, phosphorus, and moderate pH suit soybean."
+        });
+    }
+
+    // Maize
+    if (temp >= 18 && temp <= 35 && rainfall >= 40 && rainfall <= 180) {
+        const bonus = (n >= 40 ? 4 : 0) + (p >= 20 ? 2 : 0);
+        crops.push({
+            name: "🌽 Maize",
+            score: Math.min(92, 80 + bonus),
+            profit: "₹45,000 / acre",
+            water: "Low–Medium",
+            reason: "Warm weather and balanced nutrients make maize a reliable choice."
+        });
+    }
+
+    // Wheat
+    if (temp >= 10 && temp <= 26 && ph >= 6.0 && ph <= 7.8) {
+        const bonus = (n >= 40 ? 4 : 0) + (p >= 25 ? 3 : 0) + (k >= 25 ? 2 : 0);
+        crops.push({
+            name: "🌾 Wheat",
+            score: Math.min(94, 82 + bonus),
+            profit: "₹50,000 / acre",
+            water: "Medium",
+            reason: "Cool-to-mild temperature and suitable soil pH favor wheat."
+        });
+    }
+
+    // Sugarcane
+    if (rainfall >= 100 && temp >= 20 && temp <= 38) {
+        const bonus = (n >= 60 ? 4 : 0) + (k >= 40 ? 3 : 0);
+        crops.push({
+            name: "🍃 Sugarcane",
+            score: Math.min(93, 79 + bonus),
+            profit: "₹1,20,000 / acre",
+            water: "High",
+            reason: "High moisture availability and warm temperatures suit sugarcane."
+        });
+    }
+
+    // Groundnut fallback for moderate/dry sandy-like inputs
+    if (crops.length === 0 && temp >= 18 && temp <= 36 && ph >= 5.5 && ph <= 7.5) {
+        crops.push({
+            name: "🥜 Groundnut",
+            score: 76,
+            profit: "₹52,000 / acre",
+            water: "Low",
+            reason: "Hardier oilseed option for moderate temperature and soil pH."
+        });
+    }
 
     crops.sort((a, b) => b.score - a.score);
-    crops = crops.slice(0, 3);
 
     // Update the "AI Advice" card on the dashboard
     if (crops.length > 0) {
@@ -1059,44 +1245,94 @@ function predictCrop() {
 
     });
 
-    const rainfallNote = measured.rainfall === null
-        ? "<p>Seasonal rainfall was not measured, so it was left out of the score. Add it if you know the local rainfall.</p>"
-        : "";
-    const result = document.getElementById("cropResult");
-    if (!result) return;
-    result.innerHTML = (html ||
-        "<div class=\"crop-item\"><h3>No suitable crop found</h3><p>Connect the sensor or enter soil and weather values.</p></div>") + rainfallNote;
+    document.getElementById("cropResult").innerHTML = html ||
+        "<div class=\"crop-item\"><h3>No suitable crop found</h3><p>Try entering complete soil and weather values.</p></div>";
 
 }
 
 // =============================
 
 window.addEventListener("DOMContentLoaded", () => {
-    if (!localStorage.getItem("dharaToken")) return;
+    initUserGreeting();
     initLanguageSwitcher();
     attachMarketSearch();
     attachCommunityEvents();
-    renderCommunityFeed();
+    attachBellButton();
+    attachChatShortcut();
+    loadCommunityPosts().catch((error) => console.error("Community load error:", error));
     getLocation();
-    startMarketUpdates();
+    loadMarketPrices("").catch((error) => console.error("Market prices error:", error));
 });
 
-function scrollToSection(id) {
+function initUserGreeting() {
+    const user = getStoredUser();
+    const greeting = document.getElementById("welcomeUser");
+    if (user?.fullName && greeting) {
+        greeting.textContent = `Logged in as ${user.fullName}${user.district ? ` • ${user.district}` : ""}`;
+    }
 
-    document.getElementById(id).scrollIntoView({
+    // Pre-fill Soil Health Card fields if empty
+    const nameInput = document.getElementById("farmerName");
+    const phoneInput = document.getElementById("farmerPhone");
+    if (user?.fullName && nameInput && !nameInput.value) nameInput.value = user.fullName;
+    if (user?.phone && phoneInput && !phoneInput.value) phoneInput.value = user.phone;
 
-        behavior: "smooth"
+    // Verify token quietly if present
+    const token = getStoredToken();
+    if (token) {
+        fetch(`${API_BASE_URL}/auth/me`, { headers: authHeaders() })
+            .then((res) => res.ok ? res.json() : null)
+            .then((data) => {
+                if (data?.user && greeting) {
+                    greeting.textContent = `Logged in as ${data.user.fullName}${data.user.district ? ` • ${data.user.district}` : ""}`;
+                }
+            })
+            .catch(() => {});
+    }
+}
 
+function attachBellButton() {
+    const bell = document.getElementById("alertBellBtn");
+    bell?.addEventListener("click", () => {
+        const title = document.getElementById("alertTitle")?.textContent || "No Alerts";
+        const msg = document.getElementById("alertMessage")?.textContent || "Farm conditions look good.";
+        scrollToSection("dashboardTop");
+        const alertCard = document.getElementById("alertTitle")?.closest(".card");
+        if (alertCard) {
+            alertCard.style.borderColor = "#2E7D32";
+            setTimeout(() => { alertCard.style.borderColor = ""; }, 1800);
+        }
+        bell.title = `${title}: ${msg}`;
     });
+}
 
+function attachChatShortcut() {
+    const chatInput = document.getElementById("chatInput");
+    chatInput?.addEventListener("keydown", (event) => {
+        if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+            event.preventDefault();
+            askAI();
+        }
+    });
+}
+
+function scrollToSection(id, clickedButton = null) {
+    const target = document.getElementById(id);
+    if (target) {
+        target.scrollIntoView({ behavior: "smooth" });
+    }
+    if (clickedButton) {
+        document.querySelectorAll(".sidebar ul button").forEach((btn) => btn.classList.remove("active"));
+        clickedButton.classList.add("active");
+    }
 }
 
 function logout() {
-
-    localStorage.clear();
-
+    localStorage.removeItem("dharaToken");
+    localStorage.removeItem("dharaUser");
+    sessionStorage.removeItem("dharaToken");
+    sessionStorage.removeItem("dharaUser");
     window.location.href = "login.html";
-
 }
 
 function setText(id, value) {
@@ -1127,21 +1363,34 @@ function initLanguageSwitcher() {
     const switcher = document.getElementById("languageSwitcher");
     if (!switcher) return;
 
+    switcher.value = currentLanguage;
     switcher.addEventListener("change", (event) => {
+        localStorage.setItem("dharaLang", event.target.value);
         applyLanguage(event.target.value);
     });
 
-    applyLanguage();
+    applyLanguage(currentLanguage);
 }
 
-function getCommunityCategoryLabel(category) {
-    if (category === "Pest Control") return "Pest Control";
-    if (category === "Equipment & Tools") return "Equipment & Tools";
-    if (category === "General Chat") return "General Chat";
-    return "Crops";
+async function loadCommunityPosts() {
+    const feed = document.getElementById("communityFeed");
+    if (feed) {
+        feed.innerHTML = '<div class="community-empty">Loading community posts...</div>';
+    }
+    try {
+        const response = await fetch(`${API_BASE_URL}/community`);
+        const data = await response.json();
+        if (response.ok && Array.isArray(data.posts)) {
+            communityPosts = data.posts;
+        }
+    } catch (error) {
+        console.error("Community API unavailable:", error);
+    }
+    renderCommunityFeed(activeCommunityFilter);
 }
 
 function renderCommunityFeed(filter = "All") {
+    activeCommunityFilter = filter;
     const feed = document.getElementById("communityFeed");
     if (!feed) return;
 
@@ -1154,29 +1403,38 @@ function renderCommunityFeed(filter = "All") {
         return;
     }
 
-    feed.innerHTML = filteredPosts.map((post) => `
-        <article class="community-post" data-id="${post.id}">
+    feed.innerHTML = filteredPosts.map((post) => {
+        const safeId = escapeHtml(String(post.id));
+        const commentsList = Array.isArray(post.comments) ? post.comments : [];
+        return `
+        <article class="community-post" data-id="${safeId}">
             <div class="community-post-header">
                 <span class="badge">${escapeHtml(post.category)}</span>
-                <strong>${post.votes} 👍</strong>
+                <strong>${Number(post.votes) || 0} 👍</strong>
             </div>
+            <div class="community-post-meta">Posted by ${escapeHtml(post.authorName || "Farmer")}</div>
             <h3>${escapeHtml(post.title)}</h3>
             <p>${escapeHtml(post.message)}</p>
             <div class="community-actions">
-                <button class="vote-btn" type="button" data-vote="${post.id}">Upvote</button>
-                <button class="comment-toggle" type="button" data-comments="${post.id}">Comments (${post.comments.length})</button>
+                <button class="vote-btn" type="button" data-vote="${safeId}">Upvote</button>
+                <button class="comment-toggle" type="button" data-comments="${safeId}">Comments (${commentsList.length})</button>
             </div>
-            <div class="community-comments" id="comments-${post.id}">
+            <div class="community-comments" id="comments-${safeId}">
                 <div class="community-comment-list">
-                    ${post.comments.map((comment) => `<div class="community-comment-item">${escapeHtml(comment)}</div>`).join("")}
+                    ${commentsList.map((comment) => {
+                        const text = typeof comment === "string" ? comment : comment.text;
+                        const author = typeof comment === "string" ? "Farmer" : (comment.authorName || "Farmer");
+                        return `<div class="community-comment-item"><span class="community-comment-author">${escapeHtml(author)}:</span>${escapeHtml(text)}</div>`;
+                    }).join("")}
                 </div>
                 <div class="comment-box">
-                    <input type="text" class="comment-input" data-comment-input="${post.id}" placeholder="Add a comment...">
-                    <button class="comment-submit" type="button" data-comment-submit="${post.id}">Post</button>
+                    <input type="text" class="comment-input" data-comment-input="${safeId}" placeholder="Add a comment...">
+                    <button class="comment-submit" type="button" data-comment-submit="${safeId}">Post</button>
                 </div>
             </div>
         </article>
-    `).join("");
+        `;
+    }).join("");
 }
 
 function attachCommunityEvents() {
@@ -1190,41 +1448,63 @@ function attachCommunityEvents() {
 
     const postBtn = document.getElementById("communityPostBtn");
     if (postBtn) {
-        postBtn.addEventListener("click", () => {
-            const title = document.getElementById("communityTitle")?.value.trim();
-            const message = document.getElementById("communityMessage")?.value.trim();
+        postBtn.addEventListener("click", async () => {
+            const titleInput = document.getElementById("communityTitle");
+            const messageInput = document.getElementById("communityMessage");
             const category = document.getElementById("communityCategory")?.value || "Crops";
+            const title = titleInput?.value.trim();
+            const message = messageInput?.value.trim();
 
             if (!title || !message) return;
 
-            communityPosts.unshift({
-                id: Date.now(),
-                title,
-                category,
-                message,
-                votes: 1,
-                comments: [],
-            });
-
-            document.getElementById("communityTitle").value = "";
-            document.getElementById("communityMessage").value = "";
-            renderCommunityFeed(document.querySelector(".filter-chip.active")?.dataset.filter || "All");
+            postBtn.disabled = true;
+            const user = getStoredUser();
+            try {
+                const response = await fetch(`${API_BASE_URL}/community`, {
+                    method: "POST",
+                    headers: authHeaders({ "Content-Type": "application/json" }),
+                    body: JSON.stringify({ title, message, category, authorName: user?.fullName || "Farmer" })
+                });
+                const data = await response.json();
+                if (!response.ok || !data.success || !data.post) {
+                    throw new Error(data.message || "Could not create post.");
+                }
+                communityPosts.unshift(data.post);
+                if (titleInput) titleInput.value = "";
+                if (messageInput) messageInput.value = "";
+                renderCommunityFeed(activeCommunityFilter);
+            } catch (error) {
+                console.error("Post error:", error);
+            } finally {
+                postBtn.disabled = false;
+            }
         });
     }
 
-    document.addEventListener("click", (event) => {
+    document.addEventListener("click", async (event) => {
         const voteBtn = event.target.closest("[data-vote]");
         if (voteBtn) {
-            const postId = Number(voteBtn.dataset.vote);
-            const post = communityPosts.find((item) => item.id === postId);
-            if (post) post.votes += 1;
-            renderCommunityFeed(document.querySelector(".filter-chip.active")?.dataset.filter || "All");
+            const postId = voteBtn.dataset.vote;
+            voteBtn.disabled = true;
+            try {
+                const response = await fetch(`${API_BASE_URL}/community/${encodeURIComponent(postId)}/vote`, {
+                    method: "POST"
+                });
+                const data = await response.json();
+                if (response.ok && data.success && data.post) {
+                    const idx = communityPosts.findIndex((item) => String(item.id) === String(postId));
+                    if (idx !== -1) communityPosts[idx] = data.post;
+                }
+            } catch (err) {
+                console.error("Vote error:", err);
+            }
+            renderCommunityFeed(activeCommunityFilter);
             return;
         }
 
         const commentToggle = event.target.closest("[data-comments]");
         if (commentToggle) {
-            const postId = Number(commentToggle.dataset.comments);
+            const postId = commentToggle.dataset.comments;
             const panel = document.getElementById(`comments-${postId}`);
             if (panel) {
                 panel.classList.toggle("open");
@@ -1234,44 +1514,37 @@ function attachCommunityEvents() {
 
         const commentSubmit = event.target.closest("[data-comment-submit]");
         if (commentSubmit) {
-            const postId = Number(commentSubmit.dataset.commentSubmit);
-            const input = document.querySelector(`[data-comment-input="${postId}"]`);
-            if (!input?.value.trim()) return;
-            const post = communityPosts.find((item) => item.id === postId);
-            if (post) {
-                post.comments.push(input.value.trim());
-                renderCommunityFeed(document.querySelector(".filter-chip.active")?.dataset.filter || "All");
+            const postId = commentSubmit.dataset.commentSubmit;
+            const input = document.querySelector(`[data-comment-input="${CSS.escape(postId)}"]`);
+            const text = input?.value.trim();
+            if (!text) return;
+
+            commentSubmit.disabled = true;
+            const user = getStoredUser();
+            try {
+                const response = await fetch(`${API_BASE_URL}/community/${encodeURIComponent(postId)}/comments`, {
+                    method: "POST",
+                    headers: authHeaders({ "Content-Type": "application/json" }),
+                    body: JSON.stringify({ text, authorName: user?.fullName || "Farmer" })
+                });
+                const data = await response.json();
+                if (response.ok && data.success && data.post) {
+                    const idx = communityPosts.findIndex((item) => String(item.id) === String(postId));
+                    if (idx !== -1) communityPosts[idx] = data.post;
+                    renderCommunityFeed(activeCommunityFilter);
+                    const reopened = document.getElementById(`comments-${postId}`);
+                    if (reopened) reopened.classList.add("open");
+                }
+            } catch (err) {
+                console.error("Comment error:", err);
+            } finally {
+                commentSubmit.disabled = false;
             }
         }
     });
 }
 
-function marketRowKey(item) {
-    return [item.commodity, item.market, item.state, item.variety, item.arrival_date].join("|").toLowerCase();
-}
-
-function setMarketStatus(message) {
-    const status = document.getElementById("marketLiveStatus");
-    if (status) status.textContent = message;
-}
-
-function marketClock(value) {
-    const date = value ? new Date(value) : new Date();
-    if (Number.isNaN(date.getTime())) return "";
-    return date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-}
-
-function startMarketUpdates() {
-    const searchInput = document.getElementById("marketSearch");
-    loadMarketPrices(searchInput?.value.trim() || "").catch((error) => console.error("Market prices error:", error));
-    if (marketRefreshTimer) clearInterval(marketRefreshTimer);
-    marketRefreshTimer = setInterval(() => {
-        const currentSearch = document.getElementById("marketSearch")?.value.trim() || "";
-        loadMarketPrices(currentSearch, true).catch((error) => console.error("Market prices error:", error));
-    }, 15000);
-}
-
-async function loadMarketPrices(searchTerm = "", silent = false) {
+async function loadMarketPrices(searchTerm = "") {
     const marketBox = document.getElementById("marketData");
     if (!marketBox) return;
 
@@ -1281,91 +1554,58 @@ async function loadMarketPrices(searchTerm = "", silent = false) {
             params.set("commodity", searchTerm.trim());
         }
 
-        const hasTable = Boolean(marketBox.querySelector("table"));
-        if (!silent || !hasTable) {
-            marketBox.className = "";
-            marketBox.innerHTML = searchTerm.trim()
-                ? "Loading live market prices..."
-                : "Loading all live market prices...";
-        }
+        marketBox.className = "";
+        marketBox.innerHTML = searchTerm.trim()
+            ? "Loading live market prices..."
+            : "Loading all live market prices...";
 
         const response = await fetch(`${API_BASE_URL}/market?${params}`);
         const data = await response.json();
 
         if (!response.ok) {
-            if (hasTable && silent) {
-                setMarketStatus(data.message || "Could not refresh market prices. Showing the last rates.");
-                return;
-            }
-            marketBox.innerHTML = `<p>${escapeHtml(data.message || "Market prices could not be loaded.")}</p>`;
+            marketBox.innerHTML = `<p>${escapeHtml(data.message || "Could not load live market prices.")}</p>`;
             return;
         }
 
         if (!Array.isArray(data.records) || !data.records.length) {
-            marketRevision = "";
             marketBox.innerHTML = searchTerm.trim()
                 ? "<p>No live market price data found for that search.</p>"
                 : "<p>No live market price data available.</p>";
-            setMarketStatus("Waiting for published mandi rates.");
             return;
         }
 
-        const changed = data.revision && data.revision !== marketRevision;
-        if (!changed && hasTable) {
-            const checked = marketClock(data.updatedAt);
-            setMarketStatus(data.stale
-                ? `Showing the last published rates${checked ? " from " + checked : ""}. The price service is busy, so this will refresh when it responds.`
-                : `Prices unchanged${checked ? " as of " + checked : ""}. This table updates automatically when a mandi rate changes.`);
-            return;
-        }
-
-        const cell = (value, fallback) => escapeHtml(value || fallback);
-        const rows = data.records.map((item) => {
-            const key = marketRowKey(item);
-            const previous = marketPricesSeen.get(key);
-            const modal = String(item.modal_price ?? "");
-            const rateChanged = previous !== undefined && previous !== modal;
-            marketPricesSeen.set(key, modal);
-            return `
+        const rows = data.records.map((item) => `
             <tr>
-                <td>${cell(item.commodity, "Commodity")}</td>
-                <td>${cell(item.market, "Market")}</td>
-                <td>${cell(item.state, "State")}</td>
-                <td>${cell(item.arrival_date, "Date")}</td>
-                <td>₹${cell(item.min_price, "--")}</td>
-                <td>₹${cell(item.max_price, "--")}</td>
-                <td class="${rateChanged ? "market-rate-changed" : ""}">₹${cell(item.modal_price, "--")}</td>
-            </tr>`;
-        }).join("");
+                <td>${escapeHtml(item.commodity || "Commodity")}</td>
+                <td>${escapeHtml(item.market || "Market")}</td>
+                <td>${escapeHtml(item.state || "State")}</td>
+                <td>${escapeHtml(item.arrival_date || "Date")}</td>
+                <td>₹${escapeHtml(item.min_price ?? "--")}</td>
+                <td>₹${escapeHtml(item.max_price ?? "--")}</td>
+                <td>₹${escapeHtml(item.modal_price ?? "--")}</td>
+            </tr>
+        `).join("");
 
-        marketRevision = data.revision || "";
-        marketBox.className = "";
         marketBox.innerHTML = `
-            <table class="market-table">
-                <thead>
-                    <tr>
-                        <th>Commodity</th>
-                        <th>Market</th>
-                        <th>State</th>
-                        <th>Date</th>
-                        <th>Min</th>
-                        <th>Max</th>
-                        <th>Modal</th>
-                    </tr>
-                </thead>
-                <tbody>${rows}</tbody>
-            </table>
+            <div class="market-table-wrap">
+                <table class="market-table">
+                    <thead>
+                        <tr>
+                            <th>Commodity</th>
+                            <th>Market</th>
+                            <th>State</th>
+                            <th>Date</th>
+                            <th>Min</th>
+                            <th>Max</th>
+                            <th>Modal</th>
+                        </tr>
+                    </thead>
+                    <tbody>${rows}</tbody>
+                </table>
+            </div>
         `;
-        const checked = marketClock(data.updatedAt);
-        setMarketStatus(changed && hasTable
-            ? `Rates updated${checked ? " at " + checked : ""}. Changed prices are highlighted.`
-            : `Live mandi rates${checked ? " as of " + checked : ""}. This table updates automatically when a published price changes.`);
     } catch (err) {
         console.error("Market error:", err);
-        if (silent && marketBox.querySelector("table")) {
-            setMarketStatus("Could not refresh market prices. Showing the last rates.");
-            return;
-        }
         marketBox.innerHTML = "<p>Could not load live market prices.</p>";
     }
 }
@@ -1393,6 +1633,7 @@ function attachMarketSearch() {
 
 function initDashboard() {
     sensorConnected = false;
+    connectButton?.removeAttribute("hidden");
     setText("soilScore", "--");
     setText("sensorStatus", "⚪ No Sensor Connected");
     setText("soilMoisture", "--%");
@@ -1402,13 +1643,28 @@ function initDashboard() {
     setText("rainChance", "--%");
     document.getElementById("generateSoilCardBtn")?.addEventListener("click", buildSoilHealthCard);
     initLocationSelectors();
+    attachManualNpkPreview();
     loadSensorReading().catch((error) => console.error("Sensor reading error:", error));
     sensorRefreshTimer = setInterval(loadSensorReading, 3000);
 }
 
-if (localStorage.getItem("dharaToken")) {
-    initDashboard();
+function attachManualNpkPreview() {
+    const pairs = [
+        ["nValue", "soilCardNitrogen"],
+        ["pValue", "soilCardPhosphorus"],
+        ["kValue", "soilCardPotassium"]
+    ];
+    pairs.forEach(([inputId, previewId]) => {
+        const input = document.getElementById(inputId);
+        input?.addEventListener("input", () => {
+            if (!sensorConnected) {
+                setText(previewId, input.value.trim() || "--");
+            }
+        });
+    });
 }
+
+initDashboard();
 
 function initLocationSelectors() {
     const stateSelect = document.getElementById("farmerState");
@@ -1426,14 +1682,20 @@ function initLocationSelectors() {
         const districts = [...new Set(offices.map((office) => office.District).filter(Boolean))].sort((a, b) =>
             a.localeCompare(b, undefined, { sensitivity: "base" })
         );
-        districtSelect.replaceChildren(new Option("Select district", ""), ...districts.map((district) => new Option(district, district)));
+        districtSelect.replaceChildren(
+            new Option(districts.length ? "Select district" : "No districts loaded", ""),
+            ...districts.map((district) => new Option(district, district))
+        );
         districtSelect.disabled = districts.length === 0;
     });
     districtSelect.addEventListener("change", async () => {
         villageSelect.replaceChildren(new Option("Loading villages...", ""));
         villageSelect.disabled = true;
         const villages = await loadDistrictVillages(districtSelect.value);
-        villageSelect.replaceChildren(new Option("Select village", ""), ...villages.map((village) => new Option(village, village)));
+        villageSelect.replaceChildren(
+            new Option(villages.length ? "Select village" : "No villages found", ""),
+            ...villages.map((village) => new Option(village, village))
+        );
         villageSelect.disabled = villages.length === 0;
     });
 }
@@ -1520,16 +1782,11 @@ Farmer's current details (use these directly, do NOT ask for them):
     try {
         const response = await fetch(`${API_BASE_URL}/ai/chat`, {
             method: "POST",
-            headers: authHeaders({ "Content-Type": "application/json" }),
+            headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ question: fullQuestion })
         });
 
         const data = await response.json().catch(() => ({}));
-
-        if (response.status === 401) {
-            redirectToLogin();
-            return;
-        }
 
         if (response.ok && data.success && data.answer) {
             answerBox.innerHTML = formatMarkdown(data.answer);
@@ -1579,7 +1836,7 @@ function formatMarkdown(text) {
     const wrappedLines = [];
     let listItems = [];
 
-    for (const inputLine of text.split("\n")) {
+    for (const inputLine of String(text || "").split("\n")) {
         const formattedLine = formatMarkdownLine(inputLine);
         if (formattedLine.isListItem) {
             listItems.push(formattedLine.html);
@@ -1590,14 +1847,16 @@ function formatMarkdown(text) {
             wrappedLines.push(`<ul>${listItems.join("")}</ul>`);
             listItems = [];
         }
-        wrappedLines.push(formattedLine.html);
+        if (formattedLine.html.trim() === "") continue;
+        const isBlock = /^<(h3|h4|hr)\b/i.test(formattedLine.html);
+        wrappedLines.push(isBlock ? formattedLine.html : `<p>${formattedLine.html}</p>`);
     }
 
     if (listItems.length > 0) {
         wrappedLines.push(`<ul>${listItems.join("")}</ul>`);
     }
 
-    return wrappedLines.join("<br>");
+    return wrappedLines.join("");
 }
 
 
@@ -1612,8 +1871,18 @@ function previewDisease() {
     const file = document.getElementById("diseaseImage").files[0];
     const preview = document.getElementById("diseasePreview");
     capturedDiseaseFile = null;
-    if (!file) { preview.style.display = "none"; return; }
-    preview.src = URL.createObjectURL(file);
+    if (currentDiseasePreviewUrl) {
+        URL.revokeObjectURL(currentDiseasePreviewUrl);
+        currentDiseasePreviewUrl = null;
+    }
+    if (!file) {
+        preview.hidden = true;
+        preview.style.display = "none";
+        return;
+    }
+    currentDiseasePreviewUrl = URL.createObjectURL(file);
+    preview.src = currentDiseasePreviewUrl;
+    preview.hidden = false;
     preview.style.display = "block";
 }
 
@@ -1652,8 +1921,14 @@ function captureDiseaseImage() {
     canvas.getContext("2d").drawImage(camera, 0, 0, canvas.width, canvas.height);
     canvas.toBlob((blob) => {
         if (!blob) return;
+        if (currentDiseasePreviewUrl) {
+            URL.revokeObjectURL(currentDiseasePreviewUrl);
+            currentDiseasePreviewUrl = null;
+        }
         capturedDiseaseFile = new File([blob], "camera-crop.jpg", { type: "image/jpeg" });
-        preview.src = URL.createObjectURL(blob);
+        currentDiseasePreviewUrl = URL.createObjectURL(blob);
+        preview.src = currentDiseasePreviewUrl;
+        preview.hidden = false;
         preview.style.display = "block";
         camera.hidden = true;
         document.getElementById("captureCameraBtn").hidden = true;
@@ -1716,15 +1991,11 @@ async function detectDisease() {
         resultBox.textContent = "Analyzing crop image...";
         const response = await fetch(`${API_BASE_URL}/ai/disease`, {
             method: "POST",
-            headers: authHeaders({ "Content-Type": "application/json" }),
+            headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ image: base64, mimeType: "image/jpeg" })
         });
-        if (response.status === 401) {
-            redirectToLogin();
-            return;
-        }
         const data = await response.json().catch(() => ({}));
-        resultBox.innerHTML = data.success
+        resultBox.innerHTML = (response.ok && data.success)
             ? formatMarkdown(data.answer)
             : `<strong>Detection failed:</strong> ${escapeHtml(data.message || "The AI service returned no result.")}`;
     } catch (error) {

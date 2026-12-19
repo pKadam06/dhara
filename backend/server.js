@@ -3,69 +3,68 @@ const cors = require("cors");
 const session = require("express-session");
 const passport = require("passport");
 const crypto = require("node:crypto");
+const dns = require("node:dns");
 const path = require("node:path");
 const mongoose = require("mongoose");
-require("dotenv").config({ quiet: true });
+const dotenv = require("dotenv");
+
+dns.setDefaultResultOrder("ipv4first");
+dotenv.config({ path: path.join(__dirname, ".env") });
 
 const connectDB = require("./config/db");
 const { startSensorListener } = require("./utils/sensorSerial");
-const { createRateLimit, clientKey } = require("./utils/rateLimit");
+
+console.log("Google OAuth:", process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET ? "configured" : "not configured");
+console.log("Gemini API:", process.env.GEMINI_API_KEY ? "configured" : "MISSING");
+console.log("OpenWeather API:", process.env.OPENWEATHER_API_KEY ? "configured" : "MISSING");
+
 const aiRoutes = require("./routes/ai");
 const authRoutes = require("./routes/auth");
 const otpRoutes = require("./routes/otpRoutes");
 const sensorRoutes = require("./routes/sensor");
 const marketRoutes = require("./routes/market");
 const weatherRoutes = require("./routes/weather");
+const communityRoutes = require("./routes/community");
+const contactRoutes = require("./routes/contact");
 
 const app = express();
-const isProduction = process.env.NODE_ENV === "production";
+const FRONTEND_ROOT = path.join(__dirname, "..");
 
 app.disable("x-powered-by");
 app.set("trust proxy", 1);
 
-if (isProduction) {
-    const secret = process.env.JWT_SECRET || "";
-    if (secret.length < 32) {
-        console.error("Production requires JWT_SECRET with at least 32 characters.");
-        process.exit(1);
-    }
-    if (!process.env.MONGO_URI) {
-        console.error("Production requires MONGO_URI.");
-        process.exit(1);
-    }
-    if (!process.env.FRONTEND_URL) {
-        console.error("Production requires FRONTEND_URL so Google sign-in can return to the site.");
-        process.exit(1);
-    }
-}
-
 const allowedOrigins = new Set(
-    [process.env.FRONTEND_URL, ...(process.env.CORS_ORIGINS || "http://localhost:5000").split(",")]
-        .map((origin) => origin?.trim())
+    (process.env.CORS_ORIGINS || "http://localhost:5000,http://127.0.0.1:5000,http://localhost:3000,http://localhost:5501,http://127.0.0.1:5501")
+        .split(",")
+        .map((origin) => origin.trim())
         .filter(Boolean)
 );
-
-app.use((req, res, next) => {
-    res.setHeader("X-Content-Type-Options", "nosniff");
-    res.setHeader("Referrer-Policy", "no-referrer");
-    res.setHeader("X-Frame-Options", "SAMEORIGIN");
-    next();
-});
+if (process.env.FRONTEND_URL) {
+    allowedOrigins.add(process.env.FRONTEND_URL.trim());
+}
 
 app.use(cors({
     origin(origin, callback) {
-        if (!origin) return callback(null, true);
-        if (!isProduction && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) {
+        // Allow same-origin / curl / non-browser requests and explicitly listed origins
+        if (!origin || allowedOrigins.has(origin)) {
             return callback(null, true);
         }
-        callback(null, allowedOrigins.has(origin));
+        try {
+            const originHost = new URL(origin).hostname;
+            if (["localhost", "127.0.0.1"].includes(originHost)) {
+                return callback(null, true);
+            }
+        } catch {
+            // Invalid origin string
+        }
+        return callback(new Error("Not allowed by CORS"));
     },
     credentials: true,
-    methods: ["GET", "POST", "PUT", "DELETE"],
+    methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
     allowedHeaders: ["Content-Type", "Authorization"]
 }));
 
-app.use(express.json({ limit: "8mb" }));
+app.use(express.json({ limit: "10mb" }));
 app.use(session({
     secret: process.env.SESSION_SECRET || process.env.JWT_SECRET || crypto.randomBytes(32).toString("hex"),
     resave: false,
@@ -73,62 +72,69 @@ app.use(session({
     cookie: {
         httpOnly: true,
         sameSite: "lax",
-        secure: isProduction
+        secure: process.env.NODE_ENV === "production"
     }
 }));
 app.use(passport.initialize());
 
-const weatherLimit = createRateLimit({ windowMs: 60 * 1000, max: 60, keyFn: clientKey });
-const marketLimit = createRateLimit({ windowMs: 60 * 1000, max: 30, keyFn: clientKey });
-
+// Health check
 app.get("/api/health", (req, res) => {
     res.json({
         success: true,
-        database: mongoose.connection.readyState === 1 ? "connected" : "unavailable"
+        message: "DHARA API running",
+        database: mongoose.connection.readyState === 1 ? "connected" : "disconnected",
+        timestamp: new Date().toISOString()
     });
 });
 
+// API routes
 app.use("/api/ai", aiRoutes);
 app.use("/api/auth", authRoutes);
 app.use("/api/otp", otpRoutes);
 app.use("/api/sensor", sensorRoutes);
-app.use("/api/market", marketLimit, marketRoutes);
-app.use("/api/weather", weatherLimit, weatherRoutes);
+app.use("/api/market", marketRoutes);
+app.use("/api/weather", weatherRoutes);
+app.use("/api/community", communityRoutes);
+app.use("/api/contact", contactRoutes);
 
-app.use("/api", (req, res) => {
-    res.status(404).json({ success: false, message: "Not found" });
-});
+// Explicitly serve ONLY public frontend directories and HTML pages
+// (prevents exposing backend/, .env, node_modules/, package.json, etc.)
+app.use("/css", express.static(path.join(FRONTEND_ROOT, "css")));
+app.use("/js", express.static(path.join(FRONTEND_ROOT, "js")));
+app.use("/images", express.static(path.join(FRONTEND_ROOT, "images")));
 
-const hiddenPrefixes = ["/backend", "/node_modules", "/.vscode", "/.git"];
-app.use((req, res, next) => {
-    const requestPath = req.path.toLowerCase();
-    if (hiddenPrefixes.some((prefix) => requestPath === prefix || requestPath.startsWith(`${prefix}/`))) {
-        return res.status(404).end();
+const publicPages = new Set(["/", "/index.html", "/login.html", "/register.html", "/dashboard.html"]);
+app.get(["/", "/index.html", "/login.html", "/register.html", "/dashboard.html"], (req, res) => {
+    if (!publicPages.has(req.path)) {
+        return res.status(404).send("Not found");
     }
-    next();
+    const file = req.path === "/" ? "index.html" : req.path.slice(1);
+    res.sendFile(path.join(FRONTEND_ROOT, file));
 });
 
-app.use(express.static(path.join(__dirname, ".."), {
-    dotfiles: "deny",
-    index: "index.html"
-}));
+// API 404 handler
+app.use("/api", (req, res) => {
+    res.status(404).json({ success: false, message: "API endpoint not found." });
+});
+
+// Error handler
+app.use((err, req, res, next) => {
+    if (err.message === "Not allowed by CORS") {
+        return res.status(403).json({ success: false, message: "Origin not allowed." });
+    }
+    console.error("Unhandled error:", err.message);
+    res.status(500).json({ success: false, message: "Internal server error." });
+});
 
 const port = Number(process.env.PORT) || 5000;
 
 async function startServer() {
     try {
         await connectDB();
-    } catch (error) {
-        console.warn("MongoDB is unavailable. Sign-in and registration stay offline until it connects.");
-        console.warn(error.message);
+    } catch {
+        console.warn("⚠️ MongoDB is unavailable; auth features require database connectivity.");
     }
-
-    try {
-        startSensorListener();
-    } catch (error) {
-        console.warn("Sensor listener did not start:", error.message);
-    }
-
+    startSensorListener();
     app.listen(port, () => {
         console.log(`Server running on http://localhost:${port}`);
     });

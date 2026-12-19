@@ -1,117 +1,127 @@
-const mongoose = require("mongoose");
 const jwt = require("jsonwebtoken");
 const Otp = require("../models/Otp");
+const User = require("../models/user");
 const generateOTP = require("../utils/generateOTP");
-const { sendMail } = require("../config/mail");
-const { otpHash, safeEqual } = require("../utils/security");
+const transporter = require("../config/mail");
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-function databaseReady(res) {
-    if (mongoose.connection.readyState === 1) return true;
-    res.status(503).json({
-        success: false,
-        message: "Database is unavailable. Try again shortly."
-    });
-    return false;
+function signOtpToken(email, purpose) {
+    if (!process.env.JWT_SECRET) {
+        throw new Error("JWT_SECRET is not configured");
+    }
+    return jwt.sign(
+        { email, purpose, otpVerified: true },
+        process.env.JWT_SECRET,
+        { expiresIn: "15m" }
+    );
 }
 
+// SEND OTP
 exports.sendOTP = async (req, res) => {
     try {
-        if (!databaseReady(res)) return;
+        const normalizedEmail = req.body?.email?.trim().toLowerCase();
+        const purpose = req.body?.purpose === "reset" ? "reset" : "register";
 
-        const normalizedEmail = req.body.email?.trim().toLowerCase();
         if (!normalizedEmail || !EMAIL_PATTERN.test(normalizedEmail)) {
-            return res.status(400).json({ success: false, message: "Enter a valid email address" });
+            return res.status(400).json({ success: false, message: "Please enter a valid email address." });
         }
 
-        if (!process.env.EMAIL_USER || !process.env.EMAIL_PASS || !process.env.JWT_SECRET) {
+        if (!transporter) {
             return res.status(503).json({
                 success: false,
-                message: "Email verification is not configured."
+                message: "Email service is not configured on the server."
             });
         }
 
-        const otp = generateOTP();
-        await Otp.findOneAndDelete({ email: normalizedEmail });
-        await Otp.create({
-            email: normalizedEmail,
-            otp: otpHash(normalizedEmail, otp),
-            attempts: 0
-        });
+        if (purpose === "register") {
+            const existing = await User.findOne({ email: normalizedEmail });
+            if (existing) {
+                return res.status(400).json({
+                    success: false,
+                    message: "An account with this email already exists. Please log in."
+                });
+            }
+        } else if (purpose === "reset") {
+            const existing = await User.findOne({ email: normalizedEmail });
+            if (!existing) {
+                return res.status(404).json({
+                    success: false,
+                    message: "No account found with this email address."
+                });
+            }
+        }
 
-        const info = await sendMail({
+        const otp = generateOTP();
+
+        await Otp.findOneAndDelete({ email: normalizedEmail });
+        await Otp.create({ email: normalizedEmail, otp });
+
+        const subject = purpose === "reset"
+            ? "DHARA Password Reset OTP"
+            : "DHARA Email Verification OTP";
+
+        const info = await transporter.sendMail({
             from: `"DHARA" <${process.env.EMAIL_USER}>`,
             to: normalizedEmail,
-            subject: "DHARA Email Verification OTP",
-            text: `Your DHARA verification OTP is ${otp}. It expires in 5 minutes.`
+            subject,
+            text: `Your DHARA verification OTP is ${otp}. It expires in 5 minutes.`,
+            html: `<div style="font-family:Poppins,Arial,sans-serif;padding:24px;background:#f6fbf4;border-radius:12px;">
+                <h2 style="color:#2e7d32;margin:0 0 12px;">DHARA Smart Agriculture</h2>
+                <p style="color:#333;margin:0 0 16px;">Your verification code is:</p>
+                <div style="font-size:32px;font-weight:700;letter-spacing:6px;color:#1b5e20;background:#fff;padding:14px 20px;border-radius:10px;display:inline-block;border:1px solid #c8e6c9;">${otp}</div>
+                <p style="color:#666;margin:16px 0 0;font-size:13px;">This code expires in 5 minutes. If you did not request it, ignore this email.</p>
+            </div>`
         });
 
         console.log("OTP email sent:", info.messageId);
+
         res.json({
             success: true,
-            message: "OTP sent successfully"
+            message: "OTP sent to your email. Please check your inbox (and spam folder)."
         });
     } catch (error) {
-        console.error("OTP email failed:", error.message);
+        console.error("Send OTP error:", error.message);
         res.status(500).json({
             success: false,
-            message: "Could not send the OTP. Check the email address and try again."
+            message: "Could not send OTP right now. Please try again."
         });
     }
 };
 
+// VERIFY OTP
 exports.verifyOTP = async (req, res) => {
     try {
-        if (!databaseReady(res)) return;
-
-        const email = req.body.email?.trim().toLowerCase();
-        const otp = req.body.otp?.trim();
+        const email = req.body?.email?.trim().toLowerCase();
+        const otp = req.body?.otp?.trim();
+        const purpose = req.body?.purpose === "reset" ? "reset" : "register";
 
         if (!email || !otp) {
-            return res.status(400).json({ success: false, message: "Email and OTP are required" });
+            return res.status(400).json({ success: false, message: "Email and OTP are required." });
         }
 
-        if (!process.env.JWT_SECRET) {
-            return res.status(503).json({ success: false, message: "Email verification is not configured." });
-        }
-
-        const data = await Otp.findOne({ email });
+        const data = await Otp.findOne({ email, otp });
         if (!data) {
-            return res.status(400).json({ success: false, message: "Invalid or expired OTP" });
-        }
-
-        if (data.attempts >= 5) {
-            await Otp.deleteOne({ email });
-            return res.status(429).json({
+            return res.status(400).json({
                 success: false,
-                message: "Too many incorrect attempts. Request a new OTP."
+                message: "Invalid or expired OTP."
             });
         }
 
-        if (!safeEqual(data.otp, otpHash(email, otp))) {
-            data.attempts += 1;
-            await data.save();
-            return res.status(400).json({ success: false, message: "Invalid or expired OTP" });
-        }
-
         await Otp.deleteOne({ email });
-        const verificationToken = jwt.sign(
-            { email, purpose: "email-verify" },
-            process.env.JWT_SECRET,
-            { expiresIn: "15m" }
-        );
+
+        const verificationToken = signOtpToken(email, purpose);
 
         res.json({
             success: true,
-            message: "OTP verified",
+            message: "OTP verified.",
             verificationToken
         });
     } catch (error) {
-        console.error("OTP verification failed:", error.message);
+        console.error("Verify OTP error:", error.message);
         res.status(500).json({
             success: false,
-            message: "Could not verify the OTP. Please try again."
+            message: "Could not verify OTP right now."
         });
     }
 };

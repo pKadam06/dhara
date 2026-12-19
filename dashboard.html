@@ -12,7 +12,7 @@
 
 <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
 
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.6.0/css/all.min.css" crossorigin="anonymous" integrity="sha512-Kc323vGBEqzTmouAECnVceyQqyqdsSiqLQISBL29aUW4U/M7pSPA/gEUZQqv1cwx4OnYxTxve5UMg5GT6L4JJg==">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.6.0/css/all.min.css" integrity="sha512-Kc323vGBEqzTmouAECnVceyQqyqdsSiqLQISBL29aUW4U/M7pSPA/gEUZQqv1cwx4OnYxTxve5UMg5GT6L4JJg==" crossorigin="anonymous" referrerpolicy="no-referrer">
 
 <script src="js/dashboard.js" defer></script>
 
@@ -30,57 +30,57 @@
 
     <ul>
 
-        <li><button class="active" onclick="scrollToSection('dashboardTop')">
+        <li><button type="button" class="active" data-section="dashboardTop" onclick="scrollToSection('dashboardTop', this)">
             <i class="fa-solid fa-house"></i>
             <span data-i18n="dashboard">Dashboard</span>
         </button></li>
 
-        <li><button onclick="scrollToSection('weatherSection')">
+        <li><button type="button" data-section="weatherSection" onclick="scrollToSection('weatherSection', this)">
             <i class="fa-solid fa-cloud-sun"></i>
             <span data-i18n="weather">Weather</span>
         </button></li>
 
-        <li><button onclick="scrollToSection('cropSection')">
+        <li><button type="button" data-section="cropSection" onclick="scrollToSection('cropSection', this)">
             <i class="fa-solid fa-seedling"></i>
             <span data-i18n="cropRecommendation">Crop Recommendation</span>
         </button></li>
 
-        <li><button onclick="scrollToSection('soilSection')">
+        <li><button type="button" data-section="soilSection" onclick="scrollToSection('soilSection', this)">
             <i class="fa-solid fa-flask"></i>
             <span data-i18n="soilHealth">Soil Health</span>
         </button></li>
 
-        <li><button onclick="scrollToSection('fertilizerSection')">
+        <li><button type="button" data-section="fertilizerSection" onclick="scrollToSection('fertilizerSection', this)">
             <i class="fa-solid fa-leaf"></i>
             <span data-i18n="fertilizerCalculator">Fertilizer Calculator</span>
         </button></li>
 
-        <li><button onclick="scrollToSection('schemesSection')">
+        <li><button type="button" data-section="schemesSection" onclick="scrollToSection('schemesSection', this)">
             <i class="fa-solid fa-building-columns"></i>
             <span data-i18n="govtSchemes">Govt Schemes</span>
         </button></li>
 
-        <li><button onclick="scrollToSection('diseaseSection')">
+        <li><button type="button" data-section="diseaseSection" onclick="scrollToSection('diseaseSection', this)">
             <i class="fa-solid fa-bug"></i>
             <span data-i18n="diseaseDetection">Disease Detection</span>
         </button></li>
 
-        <li><button onclick="scrollToSection('marketSection')">
+        <li><button type="button" data-section="marketSection" onclick="scrollToSection('marketSection', this)">
             <i class="fa-solid fa-chart-line"></i>
             <span data-i18n="marketPrices">Market Prices</span>
         </button></li>
 
-        <li><button onclick="scrollToSection('communitySection')">
+        <li><button type="button" data-section="communitySection" onclick="scrollToSection('communitySection', this)">
             <i class="fa-solid fa-users"></i>
             <span data-i18n="community">Community</span>
         </button></li>
 
-        <li><button onclick="scrollToSection('assistantSection')">
+        <li><button type="button" data-section="assistantSection" onclick="scrollToSection('assistantSection', this)">
             <i class="fa-solid fa-robot"></i>
             <span data-i18n="aiAssistant">AI Assistant</span>
         </button></li>
 
-        <li><button onclick="logout()">
+        <li><button type="button" onclick="logout()">
             <i class="fa-solid fa-right-from-bracket"></i>
             <span data-i18n="logout">Logout</span>
         </button></li>
@@ -97,11 +97,10 @@
 
         <header class="topbar">
 
-            <h2 data-i18n="welcomeBack">
-
-                Welcome Back 👋
-
-            </h2>
+            <div class="topbar-greeting">
+                <h2 data-i18n="welcomeBack">Welcome Back 👋</h2>
+                <span id="welcomeUser" class="welcome-user">Smart Farming Dashboard</span>
+            </div>
 
             <div class="user">
 
@@ -114,7 +113,9 @@
                     <option value="bn">বাংলা</option>
                 </select>
 
-                <i class="fa-solid fa-bell"></i>
+                <button type="button" id="alertBellBtn" class="bell-btn" aria-label="View farm alerts" title="View farm alerts">
+                    <i class="fa-solid fa-bell"></i>
+                </button>
 
                 <img src="images/farmer-hero.png" alt="Farmer profile">
 
@@ -279,7 +280,7 @@
 
             <div>
 
-                <h3 id="city" data-i18n="detectingLocation">Detecting location...</h3>
+                <h3 id="city">Detecting location...</h3>
 
 <p id="district"></p>
 
@@ -290,7 +291,7 @@
                 </h1>
 
                 <p id="condition">
-                    Cloudy
+                    Loading...
                 </p>
 
             </div>
@@ -310,7 +311,7 @@
                 <span data-i18n="humidity">Humidity</span>
 
                 <h3 id="humidity">
-                    72%
+                    --%
                 </h3>
 
             </div>
@@ -320,7 +321,7 @@
                 <span data-i18n="wind">Wind</span>
 
                 <h3 id="wind">
-                    8 km/h
+                    -- km/h
                 </h3>
 
             </div>
@@ -371,11 +372,20 @@
 
         </div>
 
-        <button id="refreshSensorBtn" class="connect-btn" data-i18n="refreshReadings" type="button">
+        <div class="sensor-controls">
+            <select id="sensorBaudRate" class="baud-select" aria-label="Serial baud rate">
+                <option value="9600" selected>9600 baud (Arduino)</option>
+                <option value="115200">115200 baud (ESP32)</option>
+            </select>
+            <button type="button" id="connectSensorBtn" class="connect-btn" data-i18n="connectSensor">
+                Connect Sensor
+            </button>
+            <button type="button" id="disconnectSensorBtn" class="disconnect-btn" hidden>
+                Disconnect Sensor
+            </button>
+        </div>
 
-            Refresh Readings
-
-        </button>
+        <p id="sensorDebugText" class="sensor-debug">Supports USB Web Serial (Chrome/Edge) or Wi-Fi IoT push (<code>POST /api/sensor/reading</code>).</p>
 
     </div>
 
@@ -394,7 +404,7 @@
             Enter your soil NPK values or connect the sensor.
         </p>
 
-        <p id="fertilizerSensorStatus" class="sensor-source">Waiting for live Arduino NPK readings.</p>
+        <p id="fertilizerSensorStatus" class="sensor-source">Enter soil NPK values manually, or connect an Arduino NPK sensor for live updates.</p>
 
         <div class="fertilizer-grid">
 
@@ -437,6 +447,7 @@
 
         <!-- Calculate Button -->
         <button
+            type="button"
             class="calculate-btn"
             onclick="calculateFertilizer()">
 
@@ -444,8 +455,7 @@
 
         </button>
 
-        <!-- ADD THIS HERE -->
-        <div id="fertilizerResult" class="result-card" data-i18n="waitingForCalculation">
+        <div id="fertilizerResult" class="result-card">
 
             Waiting for calculation...
 
@@ -476,7 +486,7 @@
 
         <div class="soil-card-form">
             <h3>Build your Soil Health Card</h3>
-            <p>Enter your basic farm details. The NPK values below are filled from the Arduino sensor.</p>
+            <p>Enter your basic farm details. NPK values auto-fill from the Arduino sensor, or you can enter them from the Fertilizer Calculator / below.</p>
 
             <div class="soil-form-grid">
                 <div class="input-box">
@@ -488,9 +498,9 @@
                     <input type="tel" id="farmerPhone" placeholder="Enter phone number">
                 </div>
                 <div class="input-box">
-                    <label for="farmerVillage">Village</label>
-                    <select id="farmerVillage" disabled>
-                        <option value="">Select district first</option>
+                    <label for="farmerState">State</label>
+                    <select id="farmerState">
+                        <option value="">Select state</option>
                     </select>
                 </div>
                 <div class="input-box">
@@ -500,9 +510,9 @@
                     </select>
                 </div>
                 <div class="input-box">
-                    <label for="farmerState">State</label>
-                    <select id="farmerState">
-                        <option value="">Select state</option>
+                    <label for="farmerVillage">Village</label>
+                    <select id="farmerVillage" disabled>
+                        <option value="">Select district first</option>
                     </select>
                 </div>
                 <div class="input-box">
@@ -662,16 +672,16 @@
     <button id="captureCameraBtn" type="button" hidden>Capture Image</button>
 </div>
 
-<video id="diseaseCamera" class="disease-camera" autoplay hidden></video>
+<video id="diseaseCamera" class="disease-camera" autoplay playsinline muted hidden></video>
 <canvas id="diseaseCanvas" hidden></canvas>
 
 <br><br>
 
-<img id="diseasePreview" class="disease-preview" alt="">
+<img id="diseasePreview" class="disease-preview" alt="Uploaded crop preview" hidden>
 
 <br>
 
-<button id="detectDiseaseBtn" onclick="detectDisease()" data-i18n="detectDisease">Detect Disease</button>
+<button type="button" id="detectDiseaseBtn" onclick="detectDisease()" data-i18n="detectDisease">Detect Disease</button>
 
 <div id="diseaseResult" class="disease-result"></div>
 
@@ -682,7 +692,6 @@
 <section id="marketSection" class="dashboard-panel">
 
 <h2 data-i18n="todayMarketPrices">📈 Today's Market Prices</h2>
-<p id="marketLiveStatus" class="market-live-status">Checking mandi rates...</p>
 
 <div class="market-toolbar">
     <label for="marketSearch">Search market prices</label>
@@ -705,8 +714,8 @@
 
     <div class="community-layout">
         <div class="community-compose">
+            <label for="communityTitle" data-i18n="communityPostTitle">Post title</label>
             <div class="composer-row">
-                <label for="communityTitle" data-i18n="communityPostTitle">Post title</label>
                 <input id="communityTitle" type="text" placeholder="Post title" data-i18n-placeholder="communityPostTitle">
                 <select id="communityCategory" aria-label="Community category">
                     <option value="Crops">Crops</option>
@@ -722,11 +731,11 @@
 
         <div class="community-feed">
             <div class="community-filter-row">
-                <button class="filter-chip active" data-filter="All" data-i18n="communityAll">All</button>
-                <button class="filter-chip" data-filter="Crops" data-i18n="communityCrops">Crops</button>
-                <button class="filter-chip" data-filter="Pest Control" data-i18n="communityPest">Pest Control</button>
-                <button class="filter-chip" data-filter="Equipment & Tools" data-i18n="communityEquipment">Equipment & Tools</button>
-                <button class="filter-chip" data-filter="General Chat" data-i18n="communityGeneral">General Chat</button>
+                <button type="button" class="filter-chip active" data-filter="All" data-i18n="communityAll">All</button>
+                <button type="button" class="filter-chip" data-filter="Crops" data-i18n="communityCrops">Crops</button>
+                <button type="button" class="filter-chip" data-filter="Pest Control" data-i18n="communityPest">Pest Control</button>
+                <button type="button" class="filter-chip" data-filter="Equipment & Tools" data-i18n="communityEquipment">Equipment & Tools</button>
+                <button type="button" class="filter-chip" data-filter="General Chat" data-i18n="communityGeneral">General Chat</button>
             </div>
             <div id="communityFeed" class="community-post-list"></div>
         </div>
@@ -788,6 +797,7 @@
         </div>
 
         <button
+            type="button"
             class="predict-btn"
             onclick="predictCrop()">
 
@@ -842,16 +852,24 @@ id="chatInput"
 placeholder="Ask anything about farming..."
  data-i18n-placeholder="chatPlaceholder"></textarea>
 
-<button id="askAiBtn" onclick="askAI()" data-i18n="askAi">
+<button type="button" id="askAiBtn" onclick="askAI()" data-i18n="askAi">
 
 Ask AI
 
 </button>
 
-<div id="chatAnswer" data-i18n="waitingAnswer">
+<div id="chatAnswer">
 
 Waiting...
 
 </div>
 
 </section>
+
+    </main>
+
+</div>
+
+</body>
+
+</html>

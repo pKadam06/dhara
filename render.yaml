@@ -1,23 +1,24 @@
 services:
   - type: web
-    name: dhara
+    name: dhara-smart-agriculture
     runtime: node
     plan: free
-    branch: main
-    buildCommand: npm install
+    region: singapore
+    buildCommand: npm --prefix backend install --omit=dev
     startCommand: node backend/server.js
     healthCheckPath: /api/health
+    autoDeploy: true
     envVars:
       - key: NODE_ENV
         value: production
-      - key: ARDUINO_PORT
-        value: none
-      - key: SENSOR_DEMO
-        value: "false"
+      - key: DISABLE_SERIAL
+        value: "true"
+      - key: GEMINI_MODEL
+        value: gemini-3.5-flash-lite
       - key: JWT_SECRET
-        sync: false
+        generateValue: true
       - key: SESSION_SECRET
-        sync: false
+        generateValue: true
       - key: MONGO_URI
         sync: false
       - key: EMAIL_USER
@@ -26,7 +27,7 @@ services:
         sync: false
       - key: GEMINI_API_KEY
         sync: false
-      - key: GEMINI_MODEL
+      - key: OPENWEATHER_API_KEY
         sync: false
       - key: GOOGLE_CLIENT_ID
         sync: false
@@ -34,17 +35,7 @@ services:
         sync: false
       - key: GOOGLE_CALLBACK_URL
         sync: false
-      - key: GOOGLE_REFRESH_TOKEN
-        sync: false
-      - key: MAIL_WEBHOOK_URL
-        sync: false
-      - key: MAIL_WEBHOOK_SECRET
-        sync: false
       - key: FRONTEND_URL
         sync: false
       - key: CORS_ORIGINS
-        sync: false
-      - key: OPENWEATHER_API_KEY
-        sync: false
-      - key: DATA_GOV_KEY
         sync: false

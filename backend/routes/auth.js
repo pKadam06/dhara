@@ -5,15 +5,10 @@ const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const crypto = require("node:crypto");
 const User = require("../models/user");
-
-const { createRateLimit, clientKey } = require("../utils/rateLimit");
+const { requireAuth } = require("../middleware/authMiddleware");
+const { register, login, me, resetPassword } = require("../controllers/authController");
 
 const router = express.Router();
-const authLimit = createRateLimit({
-    windowMs: 15 * 60 * 1000,
-    max: 10,
-    keyFn: clientKey
-});
 const googleCredentialsConfigured = Boolean(
     process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET
 );
@@ -28,9 +23,7 @@ if (googleCredentialsConfigured) {
 }
 
 function loginPageUrl(req) {
-    // Prefer explicit FRONTEND_URL so Live Server (5501) gets the redirect
-    const frontendUrl = process.env.FRONTEND_URL
-        || (req.get("host")?.includes("5000") ? "http://127.0.0.1:5501" : `${req.protocol}://${req.get("host")}`);
+    const frontendUrl = process.env.FRONTEND_URL || `${req.protocol}://${req.get("host")}`;
     return new URL("/login.html", frontendUrl);
 }
 
@@ -42,17 +35,19 @@ function redirectWithGoogleError(req, res, message) {
 
 router.get("/google", (req, res, next) => {
     if (!googleCredentialsConfigured) {
-        return res.status(503).send(
-            "Google sign-in is not configured. Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in the backend environment."
+        return redirectWithGoogleError(
+            req,
+            res,
+            "Google sign-in is not configured on the server."
         );
     }
 
-    passport.authenticate("google", { scope: ["profile", "email"] })(req, res, next);
+    passport.authenticate("google", { scope: ["profile", "email"], session: false })(req, res, next);
 });
 
 router.get("/google/callback", (req, res, next) => {
     if (!googleCredentialsConfigured) {
-        return res.status(503).send("Google sign-in is not configured.");
+        return redirectWithGoogleError(req, res, "Google sign-in is not configured on the server.");
     }
 
     passport.authenticate("google", { session: false }, async (error, profile) => {
@@ -82,10 +77,10 @@ router.get("/google/callback", (req, res, next) => {
                 id: user._id,
                 fullName: user.fullName,
                 email: user.email,
-                phone: user.phone,
-                state: user.state,
-                district: user.district,
-                village: user.village
+                phone: user.phone || "",
+                state: user.state || "",
+                district: user.district || "",
+                village: user.village || ""
             };
             const loginUrl = loginPageUrl(req);
             loginUrl.hash = new URLSearchParams({
@@ -100,13 +95,9 @@ router.get("/google/callback", (req, res, next) => {
     })(req, res, next);
 });
 
-const {
-    register,
-    login
-} = require("../controllers/authController");
-
-router.post("/register", authLimit, register);
-
-router.post("/login", authLimit, login);
+router.post("/register", register);
+router.post("/login", login);
+router.post("/reset-password", resetPassword);
+router.get("/me", requireAuth, me);
 
 module.exports = router;

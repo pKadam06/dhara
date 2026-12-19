@@ -1,25 +1,43 @@
 const jwt = require("jsonwebtoken");
 
-function requireAuth(req, res, next) {
+function extractBearerToken(req) {
     const header = req.headers.authorization || "";
-    const token = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
+    if (header.startsWith("Bearer ")) {
+        return header.slice(7).trim();
+    }
+    return null;
+}
 
-    if (!token || !process.env.JWT_SECRET) {
-        return res.status(401).json({
-            success: false,
-            message: "Please log in again."
-        });
+function requireAuth(req, res, next) {
+    const token = extractBearerToken(req);
+    if (!token) {
+        return res.status(401).json({ success: false, message: "Authentication required." });
+    }
+
+    if (!process.env.JWT_SECRET) {
+        return res.status(500).json({ success: false, message: "JWT_SECRET is not configured." });
     }
 
     try {
-        req.user = jwt.verify(token, process.env.JWT_SECRET);
-        next();
+        const decoded = jwt.verify(token, process.env.JWT_SECRET);
+        req.userId = decoded.id;
+        return next();
     } catch {
-        return res.status(401).json({
-            success: false,
-            message: "Your session expired. Please log in again."
-        });
+        return res.status(401).json({ success: false, message: "Invalid or expired session. Please log in again." });
     }
 }
 
-module.exports = requireAuth;
+function optionalAuth(req, res, next) {
+    const token = extractBearerToken(req);
+    if (token && process.env.JWT_SECRET) {
+        try {
+            const decoded = jwt.verify(token, process.env.JWT_SECRET);
+            req.userId = decoded.id;
+        } catch {
+            req.userId = null;
+        }
+    }
+    next();
+}
+
+module.exports = { requireAuth, optionalAuth };
