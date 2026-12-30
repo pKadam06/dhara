@@ -436,16 +436,40 @@ MESSAGE
 
 }
 
-.success{
-
+.success,
+.login-card p.success,
+#resetMessage.success{
     color:#2e7d32;
-
 }
 
-.error{
-
+.error,
+.login-card p.error,
+#resetMessage.error{
     color:#d32f2f;
+}
 
+.otp-status{
+    display:block;
+    margin-top:8px;
+    font-size:13px;
+    font-weight:600;
+    line-height:1.4;
+}
+
+.otp-status:empty{
+    display:none;
+}
+
+.otp-status.success{
+    color:#2e7d32;
+}
+
+.otp-status.error{
+    color:#d32f2f;
+}
+
+.otp-status.pending{
+    color:#4d5f53;
 }
 
 /* ==========================

@@ -5,6 +5,7 @@
 const form = document.getElementById("registerForm");
 const registerBtn = document.getElementById("registerBtn");
 const message = document.getElementById("message");
+const otpStatus = document.getElementById("otpStatus");
 const sendOtpBtn = document.getElementById("sendOtpBtn");
 const locationBtn = document.getElementById("locationBtn");
 const password = document.getElementById("password");
@@ -39,6 +40,14 @@ let otpCooldownTimer = null;
 function setMessage(text, type) {
     message.className = type;
     message.textContent = text;
+}
+
+function setOtpStatus(text, type) {
+    if (otpStatus) {
+        otpStatus.className = `otp-status ${type}`;
+        otpStatus.textContent = text;
+    }
+    setMessage(text, type);
 }
 
 // =============================
@@ -217,12 +226,13 @@ sendOtpBtn?.addEventListener("click", async () => {
     const email = document.getElementById("email").value.trim().toLowerCase();
 
     if (!email || !EMAIL_PATTERN.test(email)) {
-        setMessage("Enter a valid email address first.", "error");
+        setOtpStatus("Enter a valid email address first.", "error");
         return;
     }
 
     sendOtpBtn.disabled = true;
     sendOtpBtn.textContent = "Sending...";
+    setOtpStatus("Sending OTP to your email...", "pending");
 
     try {
         const response = await fetch(`${API_BASE_URL}/otp/send`, {
@@ -239,10 +249,10 @@ sendOtpBtn?.addEventListener("click", async () => {
 
         verifiedEmailToken = null;
         verifiedEmailAddress = null;
-        setMessage(data.message || "OTP sent to your email!", "success");
+        setOtpStatus(data.message || "OTP sent to your email!", "success");
         startOtpCooldown(30);
     } catch (err) {
-        setMessage(
+        setOtpStatus(
             err instanceof TypeError
                 ? "Cannot reach the DHARA server. Check that the backend is running."
                 : (err.message || "Failed to send OTP."),
