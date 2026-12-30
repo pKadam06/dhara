@@ -1,20 +1,16 @@
 require("dotenv").config();
-
-const transporter = require("./config/mail");
+const { sendEmail } = require("./config/mail");
 
 async function test() {
   try {
-    await transporter.sendMail({
-      from: process.env.EMAIL_USER,
+    const info = await sendEmail({
       to: process.env.EMAIL_USER,
-      subject: "Test Mail",
-      text: "This is a test email."
+      subject: "DHARA Test Mail",
+      text: "This is a test email from DHARA."
     });
-
-    console.log("✅ Email sent successfully");
+    console.log(`✅ Email sent successfully via ${info.provider}:`, info.messageId);
   } catch (err) {
-    console.log("❌ Error:");
-    console.log(err);
+    console.log("❌ Error:", err.message);
   }
 }
 

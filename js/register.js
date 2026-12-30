@@ -11,6 +11,19 @@ const password = document.getElementById("password");
 const confirmPassword = document.getElementById("confirmPassword");
 const togglePassword = document.getElementById("togglePassword");
 const toggleConfirm = document.getElementById("toggleConfirm");
+const googleRegisterBtn = document.getElementById("googleRegisterBtn");
+
+googleRegisterBtn?.addEventListener("click", () => {
+    googleRegisterBtn.disabled = true;
+    googleRegisterBtn.textContent = "Connecting to Google...";
+    window.location.href = `${API_BASE_URL}/auth/google`;
+});
+
+window.addEventListener("pageshow", () => {
+    if (!googleRegisterBtn) return;
+    googleRegisterBtn.disabled = false;
+    googleRegisterBtn.innerHTML = '<i class="fa-brands fa-google"></i> Continue with Google';
+});
 
 const isLocalFrontend = window.location.protocol === "file:"
     || ["localhost", "127.0.0.1", "::1"].includes(window.location.hostname);

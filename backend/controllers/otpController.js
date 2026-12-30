@@ -2,7 +2,7 @@ const jwt = require("jsonwebtoken");
 const Otp = require("../models/Otp");
 const User = require("../models/user");
 const generateOTP = require("../utils/generateOTP");
-const transporter = require("../config/mail");
+const { sendEmail, isMailConfigured } = require("../config/mail");
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -27,10 +27,10 @@ exports.sendOTP = async (req, res) => {
             return res.status(400).json({ success: false, message: "Please enter a valid email address." });
         }
 
-        if (!transporter) {
+        if (!isMailConfigured()) {
             return res.status(503).json({
                 success: false,
-                message: "Email service is not configured on the server."
+                message: "Email OTP is unavailable right now. Please use 'Continue with Google' to sign in instantly."
             });
         }
 
@@ -61,8 +61,7 @@ exports.sendOTP = async (req, res) => {
             ? "DHARA Password Reset OTP"
             : "DHARA Email Verification OTP";
 
-        const info = await transporter.sendMail({
-            from: `"DHARA" <${process.env.EMAIL_USER}>`,
+        const info = await sendEmail({
             to: normalizedEmail,
             subject,
             text: `Your DHARA verification OTP is ${otp}. It expires in 5 minutes.`,
@@ -74,7 +73,7 @@ exports.sendOTP = async (req, res) => {
             </div>`
         });
 
-        console.log("OTP email sent:", info.messageId);
+        console.log(`OTP email sent via ${info.provider}:`, info.messageId);
 
         res.json({
             success: true,
@@ -82,9 +81,12 @@ exports.sendOTP = async (req, res) => {
         });
     } catch (error) {
         console.error("Send OTP error:", error.message);
-        res.status(500).json({
+        const isTimeout = /timeout|ETIMEDOUT|ECONNREFUSED|ENETUNREACH/i.test(error.message || "");
+        res.status(isTimeout ? 503 : 500).json({
             success: false,
-            message: "Could not send OTP right now. Please try again."
+            message: isTimeout
+                ? "Email server is blocked/slow on this host. Please use 'Continue with Google' to sign in instantly."
+                : "Could not send OTP right now. Please try again or use 'Continue with Google'."
         });
     }
 };

@@ -1,7 +1,7 @@
 const express = require("express");
 const mongoose = require("mongoose");
 const ContactMessage = require("../models/ContactMessage");
-const transporter = require("../config/mail");
+const { sendEmail, isMailConfigured } = require("../config/mail");
 
 const router = express.Router();
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -27,9 +27,8 @@ router.post("/", async (req, res) => {
             });
         }
 
-        if (transporter && process.env.EMAIL_USER) {
-            transporter.sendMail({
-                from: `"DHARA Contact" <${process.env.EMAIL_USER}>`,
+        if (isMailConfigured() && process.env.EMAIL_USER) {
+            sendEmail({
                 to: process.env.EMAIL_USER,
                 replyTo: email,
                 subject: `DHARA Contact from ${name}`,
